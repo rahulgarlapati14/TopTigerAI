@@ -1,6 +1,7 @@
 import os
 import tempfile
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import httpx
@@ -11,7 +12,9 @@ os.environ['TOPTIGER_DATA_DIR'] = _TEST_DIR.name
 
 from fastapi.testclient import TestClient
 from app.main import app, process_one
-from app import pose_analysis
+from app import main, pose_analysis
+from app import worker
+from app.db import connection
 
 client = TestClient(app)
 
@@ -28,6 +31,22 @@ def auth(session):
 
 def test_consent_required():
     assert client.post('/api/sessions', json={'station_id':'demo-station','consent':False}).status_code == 422
+
+
+def test_cloud_browser_session_requires_signed_unexpired_cookie(monkeypatch):
+    monkeypatch.setattr(main, 'PILOT_AUTH_KEY', 'test-pilot-secret')
+    with TestClient(app, base_url='https://localhost') as browser:
+        assert browser.get('/').status_code == 401
+        create = {'station_id': 'demo-station', 'consent': True}
+        assert browser.post('/api/sessions', json=create).status_code == 401
+        landing = browser.get('/', headers={'X-TopTiger-Pilot': 'verified'})
+        assert landing.status_code == 200
+        assert all(flag in landing.headers['set-cookie'].lower()
+                   for flag in ('secure', 'httponly', 'samesite=strict'))
+        assert browser.post('/api/sessions', json=create).status_code == 201
+        claim = '1000.test-nonce'
+        browser.cookies.set(main.PILOT_COOKIE, f'{claim}.{main.pilot_signature(claim)}', domain='localhost.local')
+        assert browser.post('/api/sessions', json=create).status_code == 401
 
 
 def test_unknown_station_rejected():
@@ -112,6 +131,40 @@ def test_invalid_format_rejected_and_retry_allowed():
     result=client.post(path,headers=auth(session),files={'video':('fake.mp4',b'not a video','video/mp4')})
     assert result.status_code == 415
     assert client.get('/api/sessions/'+session['session_id'],headers=auth(session)).json()['status']=='created'
+
+
+def test_quicktime_upload_requires_matching_media_type():
+    session = start()
+    path = '/api/sessions/' + session['session_id']
+    clip = b'\x00\x00\x00\x18ftypqt  ' + b'0' * 32
+    assert client.post(path + '/video', headers=auth(session),
+                       files={'video': ('clip.mp4', clip, 'video/mp4')}).status_code == 415
+    assert client.post(path + '/video', headers=auth(session),
+                       files={'video': ('clip.mov', clip, 'video/quicktime')}).status_code == 202
+    assert process_one()
+    assert client.get(path, headers=auth(session)).json()['status'] == 'completed'
+    assert client.delete(path, headers=auth(session)).status_code == 200
+
+
+def test_pilot_retention_expires_old_sessions_and_files(monkeypatch, tmp_path):
+    expired, current = start(), start()
+    old = datetime.now(timezone.utc) - timedelta(hours=25)
+    with connection() as db:
+        db.execute('UPDATE sessions SET updated_at=? WHERE id=?',
+                   (old.isoformat(), expired['session_id']))
+    orphan = tmp_path / 'old-upload.tmp'
+    recent = tmp_path / 'recent-upload.mp4'
+    orphan.touch()
+    recent.touch()
+    os.utime(orphan, (old.timestamp(), old.timestamp()))
+    monkeypatch.setattr(worker, 'UPLOAD_DIR', tmp_path)
+
+    worker.expire_pilot_data(24)
+
+    assert client.get('/api/sessions/' + expired['session_id'], headers=auth(expired)).status_code == 404
+    assert client.get('/api/sessions/' + current['session_id'], headers=auth(current)).status_code == 200
+    assert not orphan.exists()
+    assert recent.exists()
 
 
 def test_oversize_rejected():

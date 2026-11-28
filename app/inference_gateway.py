@@ -17,6 +17,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from prometheus_client import Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST
 
+from .pose_analysis import MAX_VIDEO_SECONDS
+
 REQUESTS = Counter("toptiger_inference_requests_total", "Inference gateway requests", ["outcome", "backend"])
 LATENCY = Histogram("toptiger_inference_request_seconds", "End-to-end generation latency", ["backend"],
                     buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60))
@@ -42,7 +44,7 @@ class Observations(BaseModel):
     lead_arm: Literal["left", "right"]
     extension_cycle_candidates: int | None = Field(default=None, ge=0, le=1000)
     usable_frame_fraction: float = Field(ge=0, le=1)
-    duration_seconds: float = Field(gt=0, le=30)
+    duration_seconds: float = Field(gt=0, le=MAX_VIDEO_SECONDS)
     technique_analyzed: Literal[False] = False
     notes: str = Field(default="", max_length=300)
 

@@ -3,5 +3,6 @@
 .venv
 data
 models
+videos
 **/__pycache__
 **/.pytest_cache

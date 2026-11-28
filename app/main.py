@@ -1,5 +1,6 @@
 """TopTigerAI: local demo API. Not production-ready for real gyms."""
 import os
+import hmac
 import secrets
 import subprocess
 from datetime import datetime, timezone
@@ -10,8 +11,8 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, UploadFile, Header, Depends
-from fastapi.responses import Response, FileResponse
+from fastapi import FastAPI, HTTPException, UploadFile, Header, Depends, Request
+from fastapi.responses import Response, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
@@ -21,6 +22,9 @@ from .telemetry import SESSION_COUNTS, JOBS_CLAIMED, JOBS_SUCCEEDED, JOBS_RETRIE
 ROOT = Path(__file__).resolve().parent.parent
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 STATION_ID = os.environ.get('TOPTIGER_STATION_ID', 'demo-station')
+PILOT_AUTH_KEY = os.environ.get('TOPTIGER_PILOT_AUTH_KEY', '')
+PILOT_COOKIE = 'toptiger_pilot'
+PILOT_COOKIE_SECONDS = 8 * 60 * 60
 
 app = FastAPI(title='TopTigerAI', version='0.1.0')
 app.mount('/static', StaticFiles(directory=str(ROOT / 'static')), name='static')
@@ -89,8 +93,43 @@ def require_token(x_session_token: str = Header(default='')):
 
 
 @app.get('/')
-def home():
-    return FileResponse(ROOT / 'static' / 'index.html')
+def home(request: Request):
+    response = FileResponse(ROOT / 'static' / 'index.html')
+    if PILOT_AUTH_KEY:
+        if request.headers.get('X-TopTiger-Pilot') != 'verified':
+            raise HTTPException(401, 'Pilot sign-in required')
+        expires = str(int(time.time()) + PILOT_COOKIE_SECONDS)
+        nonce = secrets.token_urlsafe(16)
+        claim = f'{expires}.{nonce}'
+        response.set_cookie(
+            PILOT_COOKIE, f'{claim}.{pilot_signature(claim)}', max_age=PILOT_COOKIE_SECONDS,
+            secure=True, httponly=True, samesite='strict',
+        )
+    return response
+
+
+def pilot_signature(claim: str) -> str:
+    return hmac.digest(PILOT_AUTH_KEY.encode(), ('pilot-cookie:' + claim).encode(), 'sha256').hex()
+
+
+def valid_pilot_cookie(value: str) -> bool:
+    expires, _, _ = value.partition('.')
+    claim, _, signature = value.rpartition('.')
+    return (
+        expires.isascii() and expires.isdecimal() and len(expires) <= 12
+        and int(expires) > time.time() and signature.isascii()
+        and hmac.compare_digest(signature, pilot_signature(claim))
+    )
+
+
+@app.middleware('http')
+async def require_pilot_auth(request: Request, call_next):
+    path = request.url.path
+    if PILOT_AUTH_KEY and (path == '/api/sessions' or path.startswith('/api/sessions/')):
+        if request.headers.get('X-TopTiger-Pilot') != 'verified' and not valid_pilot_cookie(
+                request.cookies.get(PILOT_COOKIE, '')):
+            return JSONResponse({'detail': 'Pilot sign-in required'}, 401)
+    return await call_next(request)
 
 
 @app.get('/health')
@@ -135,7 +174,7 @@ def session_status(session_id: str, token: str = Depends(require_token)):
 
 def video_format(head: bytes):
     if len(head) >= 12 and head[4:8] == b'ftyp':
-        return '.mp4'
+        return '.mov' if head[8:12] == b'qt  ' else '.mp4'
     if head.startswith(b'\x1a\x45\xdf\xa3'):
         return '.webm'
     return None
@@ -144,8 +183,9 @@ def video_format(head: bytes):
 @app.post('/api/sessions/{session_id}/video', status_code=202)
 async def upload_video(session_id: str, video: UploadFile, token: str = Depends(require_token)):
     find_session(session_id, token)
-    if video.content_type not in ('video/mp4', 'video/webm'):
-        raise HTTPException(415, 'Only MP4 or WebM is supported')
+    formats = {'video/mp4': '.mp4', 'video/quicktime': '.mov', 'video/webm': '.webm'}
+    if video.content_type not in formats:
+        raise HTTPException(415, 'Only MP4, MOV or WebM is supported')
     tmp_path = UPLOAD_DIR / f'{session_id}.{secrets.token_hex(8)}.tmp'
     size = 0
     head = b''
@@ -159,7 +199,7 @@ async def upload_video(session_id: str, video: UploadFile, token: str = Depends(
                     raise HTTPException(413, 'Maximum video size is 25 MB')
                 out.write(chunk)
         suffix = video_format(head)
-        if size == 0 or suffix is None or (suffix == '.mp4' and video.content_type != 'video/mp4') or (suffix == '.webm' and video.content_type != 'video/webm'):
+        if suffix != formats[video.content_type]:
             raise HTTPException(415, 'Invalid or mismatched video format')
         final_path = UPLOAD_DIR / (session_id + suffix)
         with connection() as con:

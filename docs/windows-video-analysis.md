@@ -32,7 +32,7 @@ Readiness should report `backend = mock`. Both setups use CPU pose extraction.
 
 ## Verify an upload
 
-Open the [local station](http://127.0.0.1:8000), choose the lead arm and upload a consenting adult's solo MP4 or WebM clip under 30 seconds and 25 MB. The station shows pose visibility, candidate extension-and-return cycles when measurable, and an unreviewed filming tip. Low visibility suppresses the movement count. If the gateway is unavailable, the pose results still appear. Use the station's delete button to remove the session and video.
+Open the [local station](http://127.0.0.1:8000), choose the lead arm and upload a consenting adult's solo MP4, MOV or WebM clip up to 60 seconds and 25 MB. The station shows pose visibility, candidate extension-and-return cycles when measurable, and an unreviewed filming tip. Low visibility suppresses the movement count. If the gateway is unavailable, the pose results still appear. Use the station's delete button to remove the session and video.
 
 For a repeatable check through the real API, worker and gateway, run the following. Use `-Backend mock` for CPU-only demo feedback. The script removes its test session on exit.
 

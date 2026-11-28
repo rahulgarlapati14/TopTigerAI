@@ -10,6 +10,7 @@ from math import ceil, hypot, isfinite
 from pathlib import Path
 
 ARM = {'left': (11, 13, 15), 'right': (12, 14, 16)}
+MAX_VIDEO_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,7 @@ def summarize_pose_samples(samples: list[tuple[float, float | None]], lead_arm: 
 
 
 def analyze_video(path: Path, model_path: Path, lead_arm: str = 'left') -> dict:
-    """Decode ≤30s; sample ≤10 frames/sec; use MediaPipe Tasks VIDEO mode."""
+    """Decode a bounded clip and sample up to 10 frames/sec in VIDEO mode."""
     if lead_arm not in ARM:
         raise ValueError('lead_arm must be left or right')
     if not model_path.is_file():
@@ -108,9 +109,9 @@ def analyze_video(path: Path, model_path: Path, lead_arm: str = 'left') -> dict:
     if not isfinite(fps) or fps <= 0 or fps > 240:
         capture.release()
         raise RuntimeError('Invalid video frame rate')
-    if not isfinite(frames_total) or frames_total <= 0 or frames_total / fps > 30:
+    if not isfinite(frames_total) or frames_total <= 0 or frames_total / fps > MAX_VIDEO_SECONDS:
         capture.release()
-        raise RuntimeError('Video must be no longer than 30 seconds')
+        raise RuntimeError(f'Video must be no longer than {MAX_VIDEO_SECONDS} seconds')
 
     options = vision.PoseLandmarkerOptions(
         base_options=python.BaseOptions(model_asset_path=str(model_path)),

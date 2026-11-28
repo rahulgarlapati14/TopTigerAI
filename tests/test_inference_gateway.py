@@ -53,7 +53,9 @@ def test_validation_limits_output_and_observations():
         assert client.post("/v1/feedback",
                            json=dict(REQUEST, max_tokens=100000),
                            headers=HEADERS).status_code == 422
-        invalid = {"observations": dict(REQUEST["observations"], duration_seconds=60)}
+        valid = {"observations": dict(REQUEST["observations"], duration_seconds=60)}
+        assert client.post("/v1/feedback", json=valid, headers=HEADERS).status_code == 200
+        invalid = {"observations": dict(REQUEST["observations"], duration_seconds=60.1)}
         assert client.post("/v1/feedback", json=invalid, headers=HEADERS).status_code == 422
 
 

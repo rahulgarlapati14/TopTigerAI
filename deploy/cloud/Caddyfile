@@ -1,0 +1,45 @@
+{$TOPTIGER_DOMAIN} {
+	@assets path /static/station.js /static/manifest.webmanifest /static/boxing.css /static/boxing.js /static/tiger.js /static/tiger.glb /static/top-tiger-logo.png
+	handle @assets {
+		reverse_proxy api:8000 {
+			header_up -Authorization
+			header_up -X-TopTiger-Pilot
+		}
+	}
+
+	@browser {
+		path /api/sessions /api/sessions/*
+		header Cookie *toptiger_pilot=*
+	}
+	handle @browser {
+		request_body {
+			max_size 27MB
+		}
+		reverse_proxy api:8000 {
+			header_up -Authorization
+			header_up -X-TopTiger-Pilot
+			header_down Cache-Control no-store
+		}
+	}
+
+	@pilot path / /api/sessions /api/sessions/*
+	handle @pilot {
+		route {
+			basic_auth {
+				{env.TOPTIGER_PILOT_USER} {env.TOPTIGER_PILOT_PASSWORD_HASH}
+			}
+			request_body {
+				max_size 27MB
+			}
+			reverse_proxy api:8000 {
+				header_up -Authorization
+				header_up X-TopTiger-Pilot verified
+				header_down Cache-Control no-store
+			}
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}

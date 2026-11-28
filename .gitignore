@@ -5,3 +5,4 @@ data/
 *.pyc
 .env
 models/
+ios/*.xcodeproj/

@@ -54,12 +54,15 @@ See the source files for implementation details.
 
 ## Release 2: Experimental pose analysis (optional)
 
+For Safari on iPhone with cloud video processing, see the [iPhone cloud pilot](docs/ios-cloud-pilot.md).
+See the [architecture map](docs/architecture/README.md) for the UI, API and workflows, database, and model-serving layers.
+
 Use the [Windows PowerShell video analysis runbook](docs/windows-video-analysis.md) to enable the MediaPipe worker in Docker, with either the demo gateway or the existing NVIDIA GPU overlay. Base Compose runs in ingestion-only mode. To enable analysis in a native Python worker:
 
 1. Install `pip install -r requirements-pose.txt`. The default Docker image does **not** bundle MediaPipe.
 2. Obtain an approved **MediaPipe Pose Landmarker `.task` model** and comply with its licensing terms. See the [official Pose Landmarker guide](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker/python).
 3. Set `TOPTIGER_POSE_MODEL=/absolute/path/to/pose_landmarker_lite.task` in the worker process environment.
-4. Restart the worker and record a stable, full-body shadowboxing drill, at most **30 seconds**. Select left or right lead arm on the station before starting.
+4. Restart the worker and record a stable, full-body shadowboxing drill, at most **60 seconds**. Select left or right lead arm on the station before starting.
 
 The analyzer samples up to 10 frames/second, estimates 2D landmarks using MediaPipe Tasks, measures normalized lead-arm straightening, and counts extension-reset cycles with hysteresis. It abstains when too few pose landmarks are visible.
 

@@ -1,0 +1,37 @@
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${TOPTIGER_DB_PASSWORD:?Set a strong URL-safe database password}
+  api:
+    ports: !reset []
+    environment:
+      DATABASE_URL: postgresql://toptiger:${TOPTIGER_DB_PASSWORD:?Set a strong URL-safe database password}@postgres:5432/toptiger
+      TOPTIGER_PILOT_AUTH_KEY: ${TOPTIGER_GATEWAY_KEY:?Set a strong internal gateway key}
+  inference-gateway:
+    ports: !reset []
+    environment:
+      TOPTIGER_GATEWAY_KEY: ${TOPTIGER_GATEWAY_KEY:?Set a strong internal gateway key}
+  worker:
+    ports: !reset []
+    restart: unless-stopped
+    environment:
+      TOPTIGER_PILOT_RETENTION_HOURS: "24"
+      DATABASE_URL: postgresql://toptiger:${TOPTIGER_DB_PASSWORD:?Set a strong URL-safe database password}@postgres:5432/toptiger
+      TOPTIGER_GATEWAY_KEY: ${TOPTIGER_GATEWAY_KEY:?Set a strong internal gateway key}
+  edge:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      TOPTIGER_DOMAIN: ${TOPTIGER_DOMAIN:?Set the public DNS hostname}
+      TOPTIGER_PILOT_USER: ${TOPTIGER_PILOT_USER:?Set the pilot username}
+      TOPTIGER_PILOT_PASSWORD_HASH: ${TOPTIGER_PILOT_PASSWORD_HASH:?Set a Caddy password hash}
+    volumes:
+      - ./deploy/cloud/Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge_data:/data
+      - edge_config:/config
+volumes:
+  edge_data:
+  edge_config:
