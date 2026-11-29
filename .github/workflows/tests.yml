@@ -19,3 +19,54 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Run tests
         run: python -m pytest -q
+
+  refresh-tracker:
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: python-tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: delivery-tracker
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Refresh the delivery tracker issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_RESULT: ${{ needs.python-tests.result }}
+        shell: bash
+        run: |
+          marker='<!-- toptiger-delivery-tracker -->'
+          title='TopTigerAI delivery tracker'
+          # An older test run can finish after a newer push.
+          live_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$live_sha" != "$GITHUB_SHA" ]]; then exit 0; fi
+          body="$(mktemp)"
+          {
+            printf '%s\n\n' "$marker"
+            cat docs/delivery-tracker.md
+            printf '\n## Latest verification\n\n'
+            printf '%s on [`%s`](%s/%s/commit/%s) · [test run](%s/%s/actions/runs/%s)\n' \
+              "$TEST_RESULT" "${GITHUB_SHA:0:7}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            printf '\n## Recent changes on main\n\n'
+            git log -8 --format='%H%x09%s' | while IFS=$'\t' read -r sha subject; do
+              printf -- '- [`%s`](%s/%s/commit/%s) %s\n' \
+                "${sha:0:7}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$sha" \
+                "$(printf '%s' "$subject" | sed 's/[][<>@]/\\&/g')"
+            done
+          } > "$body"
+          issue=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" \
+            --jq '.[] | select(.pull_request == null and ((.body // "") | startswith("<!-- toptiger-delivery-tracker -->"))) | .number' \
+            | awk 'NR == 1 { print }')
+          if [[ -n "$issue" ]]; then
+            jq -n --rawfile body "$body" '{body: $body}' \
+              | gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$issue" --input - --jq '.html_url'
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body"
+          fi

@@ -7,6 +7,7 @@ services:
     environment:
       DATABASE_URL: postgresql://toptiger:${TOPTIGER_DB_PASSWORD:?Set a strong URL-safe database password}@postgres:5432/toptiger
       TOPTIGER_PILOT_AUTH_KEY: ${TOPTIGER_GATEWAY_KEY:?Set a strong internal gateway key}
+      TOPTIGER_PUSH_PUBLIC_KEY: ${TOPTIGER_PUSH_PUBLIC_KEY:-}
   inference-gateway:
     ports: !reset []
     environment:
@@ -16,6 +17,8 @@ services:
     restart: unless-stopped
     environment:
       TOPTIGER_PILOT_RETENTION_HOURS: "24"
+      TOPTIGER_PUSH_PRIVATE_KEY: ${TOPTIGER_PUSH_PRIVATE_KEY:-}
+      TOPTIGER_PUSH_SUBJECT: ${TOPTIGER_PUSH_SUBJECT:-}
       DATABASE_URL: postgresql://toptiger:${TOPTIGER_DB_PASSWORD:?Set a strong URL-safe database password}@postgres:5432/toptiger
       TOPTIGER_GATEWAY_KEY: ${TOPTIGER_GATEWAY_KEY:?Set a strong internal gateway key}
   edge:

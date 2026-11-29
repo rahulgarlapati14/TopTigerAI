@@ -1,9 +1,15 @@
 import time
+import pytest
 from app.main import app, claim_job, finalize_job, MAX_ATTEMPTS
 from app.db import connection
 from fastapi.testclient import TestClient
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def legacy_station_mode(monkeypatch):
+    monkeypatch.setenv('TOPTIGER_ALLOW_LEGACY_SESSIONS', '1')
 
 
 def queued_session():

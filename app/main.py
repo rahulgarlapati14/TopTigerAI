@@ -6,21 +6,26 @@ import subprocess
 from datetime import datetime, timezone
 import time
 import json
+import logging
 import threading
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, UploadFile, Header, Depends, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import Response, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 from .db import connection, columns, UPLOAD_DIR, IS_POSTGRES
+from . import member_auth, review_push
 from .telemetry import SESSION_COUNTS, JOBS_CLAIMED, JOBS_SUCCEEDED, JOBS_RETRIED, JOBS_FAILED, PROCESSING_SECONDS
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+MAX_ROUND_UPLOAD_BYTES = 250 * 1024 * 1024
 STATION_ID = os.environ.get('TOPTIGER_STATION_ID', 'demo-station')
 PILOT_AUTH_KEY = os.environ.get('TOPTIGER_PILOT_AUTH_KEY', '')
 PILOT_COOKIE = 'toptiger_pilot'
@@ -28,6 +33,8 @@ PILOT_COOKIE_SECONDS = 8 * 60 * 60
 
 app = FastAPI(title='TopTigerAI', version='0.1.0')
 app.mount('/static', StaticFiles(directory=str(ROOT / 'static')), name='static')
+app.include_router(member_auth.router)
+app.include_router(review_push.router)
 
 
 def utcnow():
@@ -39,6 +46,10 @@ def init_db():
         if IS_POSTGRES:
             # API and worker may start together against a fresh database.
             con.execute("SELECT pg_advisory_xact_lock(hashtext('toptigerai.sessions.schema'))")
+        else:
+            con.execute('BEGIN IMMEDIATE')
+        member_auth.init_members(con)
+        review_push.init_push(con)
         con.execute('''CREATE TABLE IF NOT EXISTS sessions (
             id TEXT PRIMARY KEY,
             access_token TEXT NOT NULL,
@@ -63,10 +74,21 @@ def init_db():
             'next_attempt_at': 'BIGINT NOT NULL DEFAULT 0',
             'lease_until': 'BIGINT NOT NULL DEFAULT 0',
             'worker_id': 'TEXT',
+            'member_id': 'TEXT REFERENCES members(id)',
+            'mode': "TEXT NOT NULL DEFAULT 'clip'",
+            'coach_shared': 'INTEGER NOT NULL DEFAULT 0',
+            'leaderboard_shared': 'INTEGER NOT NULL DEFAULT 0',
         }
         for name, ddl in additions.items():
             if name not in existing:
                 con.execute(f'ALTER TABLE sessions ADD COLUMN {name} {ddl}')
+        con.execute('CREATE INDEX IF NOT EXISTS sessions_member_created ON sessions(member_id, created_at)')
+        con.execute('''CREATE TABLE IF NOT EXISTS review_notes (
+            id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            coach_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, time_seconds REAL NOT NULL,
+            note TEXT NOT NULL, flagged INTEGER NOT NULL, created_at TEXT NOT NULL
+        )''')
+        con.execute('CREATE INDEX IF NOT EXISTS review_notes_session ON review_notes(session_id, created_at)')
 
 
 init_db()
@@ -76,20 +98,34 @@ class SessionCreate(BaseModel):
     station_id: str = Field(min_length=1, max_length=100)
     consent: bool
     lead_arm: Literal['left', 'right'] = 'left'
+    mode: Literal['clip', 'round'] = 'clip'
+    share_with_coach: bool = False
+    enter_leaderboard: bool = False
 
 
-def find_session(session_id: str, token: str):
+class ReviewNote(BaseModel):
+    time_seconds: float = Field(ge=0, le=180)
+    note: str = Field(min_length=1, max_length=500)
+    flagged: bool = False
+
+
+def find_session(session_id: str, token: str, member):
     with connection() as con:
         row = con.execute('SELECT * FROM sessions WHERE id=?', (session_id,)).fetchone()
-    if row is None or not secrets.compare_digest(row['access_token'], token):
+    if row is None:
+        raise HTTPException(404, 'Session not found')
+    if row['member_id'] is not None:
+        if member is None or member['id'] != row['member_id']:
+            raise HTTPException(404, 'Session not found')
+    elif not secrets.compare_digest(row['access_token'], token):
         raise HTTPException(404, 'Session not found')
     return dict(row)
 
 
-def require_token(x_session_token: str = Header(default='')):
-    if not x_session_token:
-        raise HTTPException(401, 'Session token required')
-    return x_session_token
+def session_credentials(x_session_token: str = Header(default=''), member=Depends(member_auth.find_member)):
+    if member is None and not x_session_token:
+        raise HTTPException(401, 'Sign in or provide a session token.')
+    return x_session_token if x_session_token.isascii() else '', member
 
 
 @app.get('/')
@@ -125,16 +161,45 @@ def valid_pilot_cookie(value: str) -> bool:
 @app.middleware('http')
 async def require_pilot_auth(request: Request, call_next):
     path = request.url.path
-    if PILOT_AUTH_KEY and (path == '/api/sessions' or path.startswith('/api/sessions/')):
+    is_auth = path == '/api/auth' or path.startswith('/api/auth/')
+    is_session = path == '/api/sessions' or path.startswith('/api/sessions/')
+    if PILOT_AUTH_KEY and (is_auth or is_session):
         if request.headers.get('X-TopTiger-Pilot') != 'verified' and not valid_pilot_cookie(
                 request.cookies.get(PILOT_COOKIE, '')):
             return JSONResponse({'detail': 'Pilot sign-in required'}, 401)
-    return await call_next(request)
+    if (is_auth or (is_session and member_auth.COOKIE in request.cookies)) and not member_auth.secure_transport(
+            request, bool(PILOT_AUTH_KEY)):
+        return JSONResponse({'detail': 'Use HTTPS to access your account.'}, 403)
+    if request.method not in ('GET', 'HEAD', 'OPTIONS') and (
+            is_auth or (is_session and member_auth.COOKIE in request.cookies)):
+        if request.headers.get(member_auth.REQUEST_HEADER) != '1' or request.headers.get('Sec-Fetch-Site') == 'cross-site':
+            return JSONResponse({'detail': 'Request must come from the app.'}, 403)
+    if is_auth and request.method in ('POST', 'PUT'):
+        length = request.headers.get('Content-Length', '')
+        if length.isascii() and length.isdecimal() and (len(length) > 5 or int(length) > 16384):
+            return JSONResponse({'detail': 'Account request is too large.'}, 413)
+    response = await call_next(request)
+    if is_auth or is_session:
+        response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    if request.url.path.startswith('/api/auth/'):
+        return JSONResponse({'detail': 'Check the form fields and try again.'}, 422)
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.get('/health')
 def health():
     return {'status': 'ok'}
+
+
+@app.get('/push-worker.js', include_in_schema=False)
+def push_worker():
+    return FileResponse(ROOT / 'static' / 'push-worker.js', media_type='text/javascript',
+                        headers={'Cache-Control': 'no-cache'})
 
 
 @app.get('/metrics')
@@ -147,7 +212,9 @@ def metrics():
 
 
 @app.post('/api/sessions', status_code=201)
-def create_session(body: SessionCreate):
+def create_session(body: SessionCreate, member=Depends(member_auth.find_member)):
+    if member is None and os.environ.get('TOPTIGER_ALLOW_LEGACY_SESSIONS') != '1':
+        raise HTTPException(401, 'Sign in to start a video review.')
     if body.station_id != STATION_ID:
         raise HTTPException(404, 'Unknown station')
     if body.consent is not True:
@@ -155,19 +222,119 @@ def create_session(body: SessionCreate):
     sid, token, now = str(uuid4()), secrets.token_urlsafe(32), utcnow()
     with connection() as con:
         con.execute('''INSERT INTO sessions
-            (id,access_token,station_id,consent_at,status,created_at,updated_at,lead_arm)
-            VALUES (?,?,?,?,?,?,?,?)''',
-            (sid, token, body.station_id, now, 'created', now, now, body.lead_arm))
+            (id,access_token,station_id,consent_at,status,created_at,updated_at,lead_arm,member_id,mode,coach_shared,leaderboard_shared)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (sid, token, body.station_id, now, 'created', now, now, body.lead_arm, member['id'] if member else None,
+             body.mode, int(bool(member) and body.share_with_coach),
+             int(bool(member) and body.mode == 'round' and body.enter_leaderboard)))
+    if member is not None:
+        return {'session_id': sid, 'status': 'created'}
     return {'session_id': sid, 'session_token': token, 'status': 'created'}
 
 
+@app.get('/api/sessions/current')
+def current_session(member=Depends(member_auth.require_member)):
+    with connection() as con:
+        row = con.execute('SELECT id FROM sessions WHERE member_id=? ORDER BY created_at DESC, id DESC LIMIT 1',
+                          (member['id'],)).fetchone()
+    return {'session_id': row['id'] if row else None}
+
+
+@app.get('/api/sessions/history')
+def review_history(member=Depends(member_auth.require_member)):
+    with connection() as con:
+        rows = con.execute('''SELECT id, created_at, status, mode, result_json FROM sessions
+            WHERE member_id=? ORDER BY created_at DESC, id DESC LIMIT 100''', (member['id'],)).fetchall()
+    return [{'session_id': row['id'], 'created_at': row['created_at'], 'status': row['status'], 'mode': row['mode'],
+             'summary': {key: value for key, value in
+                         (json.loads(row['result_json']).get('round_summary') or {}).items() if key != 'events'}
+             if row['status'] == 'completed' and row['result_json'] else None}
+            for row in rows]
+
+
+@app.get('/api/sessions/leaderboard')
+def leaderboard(member=Depends(member_auth.require_member)):
+    with connection() as con:
+        rows = con.execute('''SELECT sessions.member_id, result_json, profile_json
+            FROM sessions JOIN members ON members.id=sessions.member_id
+            WHERE station_id=? AND leaderboard_shared=1 AND status='completed' AND mode='round' ''', (STATION_ID,)).fetchall()
+    scores = {}
+    for row in rows:
+        result = json.loads(row['result_json'] or '{}')
+        summary = result.get('round_summary') or {}
+        alias = json.loads(row['profile_json'] or '{}').get('ring_name')
+        if not alias or summary.get('quality') != 'estimated' or result.get('duration_seconds', 0) < 170:
+            continue
+        entry = {'ring_name': alias, 'total': summary['total']}
+        if entry['total'] > scores.get(row['member_id'], {'total': -1})['total']:
+            scores[row['member_id']] = entry
+    return sorted(scores.values(), key=lambda entry: (-entry['total'], entry['ring_name']))[:10]
+
+
+@app.get('/api/sessions/coach')
+def shared_reviews(coach=Depends(member_auth.require_coach)):
+    with connection() as con:
+        rows = con.execute('''SELECT sessions.id, created_at, status, mode, profile_json, first_name
+            FROM sessions JOIN members ON members.id=sessions.member_id
+            WHERE station_id=? AND coach_shared=1 AND video_path IS NOT NULL
+            ORDER BY created_at DESC LIMIT 100''', (STATION_ID,)).fetchall()
+    return [{'session_id': row['id'], 'created_at': row['created_at'], 'status': row['status'], 'mode': row['mode'],
+             'member': json.loads(row['profile_json'] or '{}').get('ring_name') or row['first_name']} for row in rows]
+
+
+def shared_review(session_id, member):
+    if member_auth.is_coach(member):
+        with connection() as con:
+            row = con.execute('SELECT * FROM sessions WHERE id=? AND station_id=? AND coach_shared=1',
+                              (session_id, STATION_ID)).fetchone()
+        if row is not None:
+            return dict(row)
+    return find_session(session_id, '', member)
+
+
+@app.get('/api/sessions/{session_id}/notes')
+def review_notes(session_id: str, member=Depends(member_auth.require_member)):
+    shared_review(session_id, member)
+    with connection() as con:
+        rows = con.execute('''SELECT time_seconds, note, flagged FROM review_notes
+            WHERE session_id=? ORDER BY time_seconds, created_at''', (session_id,)).fetchall()
+    return [dict(row) for row in rows]
+
+
+@app.post('/api/sessions/{session_id}/notes', status_code=201)
+def add_review_note(session_id: str, body: ReviewNote, coach=Depends(member_auth.require_coach)):
+    text = body.note.strip()
+    if not text:
+        raise HTTPException(422, 'Enter a note.')
+    with connection() as con:
+        note = con.execute('''INSERT INTO review_notes (id, session_id, coach_id, time_seconds, note, flagged, created_at)
+            SELECT ?, id, ?, ?, ?, ?, ? FROM sessions
+            WHERE id=? AND station_id=? AND coach_shared=1 AND video_path IS NOT NULL RETURNING id''',
+                           (str(uuid4()), coach['id'], body.time_seconds, text, int(body.flagged),
+                            utcnow(), session_id, STATION_ID)).fetchone()
+    if note is None:
+        raise HTTPException(404, 'Shared clip is unavailable.')
+    return {'id': note['id']}
+
+
+@app.post('/api/sessions/{session_id}/stop-sharing', status_code=204)
+def stop_sharing(session_id: str, member=Depends(member_auth.require_member)):
+    find_session(session_id, '', member)
+    with connection() as con:
+        con.execute('UPDATE sessions SET coach_shared=0, leaderboard_shared=0 WHERE id=? AND member_id=?',
+                    (session_id, member['id']))
+
+
 @app.get('/api/sessions/{session_id}')
-def session_status(session_id: str, token: str = Depends(require_token)):
-    row = find_session(session_id, token)
+def session_status(session_id: str, credentials=Depends(session_credentials)):
+    row = find_session(session_id, *credentials)
     import json
     return {
         'session_id': row['id'], 'status': row['status'],
         'created_at': row['created_at'],
+        'mode': row['mode'],
+        'video_available': bool(row['video_path']),
+        'shared': bool(row['coach_shared'] or row['leaderboard_shared']),
         'result': json.loads(row['result_json']) if row['result_json'] else None,
     }
 
@@ -180,9 +347,20 @@ def video_format(head: bytes):
     return None
 
 
+@app.get('/api/sessions/{session_id}/video')
+def play_video(session_id: str, member=Depends(member_auth.require_member)):
+    row = shared_review(session_id, member)
+    path = Path(row['video_path']) if row['video_path'] else None
+    types = {'.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm'}
+    if path is None or path.suffix not in types or not path.is_file():
+        raise HTTPException(404, 'The clip is no longer available.')
+    return FileResponse(path, media_type=types[path.suffix], headers={'X-Content-Type-Options': 'nosniff'})
+
+
 @app.post('/api/sessions/{session_id}/video', status_code=202)
-async def upload_video(session_id: str, video: UploadFile, token: str = Depends(require_token)):
-    find_session(session_id, token)
+async def upload_video(session_id: str, video: UploadFile, credentials=Depends(session_credentials)):
+    row = find_session(session_id, *credentials)
+    limit = MAX_ROUND_UPLOAD_BYTES if row['mode'] == 'round' else MAX_UPLOAD_BYTES
     formats = {'video/mp4': '.mp4', 'video/quicktime': '.mov', 'video/webm': '.webm'}
     if video.content_type not in formats:
         raise HTTPException(415, 'Only MP4, MOV or WebM is supported')
@@ -195,8 +373,8 @@ async def upload_video(session_id: str, video: UploadFile, token: str = Depends(
                 if not head:
                     head = chunk[:16]
                 size += len(chunk)
-                if size > MAX_UPLOAD_BYTES:
-                    raise HTTPException(413, 'Maximum video size is 25 MB')
+                if size > limit:
+                    raise HTTPException(413, 'Video exceeds the size limit for this mode')
                 out.write(chunk)
         suffix = video_format(head)
         if suffix != formats[video.content_type]:
@@ -216,8 +394,8 @@ async def upload_video(session_id: str, video: UploadFile, token: str = Depends(
 
 
 @app.delete('/api/sessions/{session_id}')
-def delete_session(session_id: str, token: str = Depends(require_token)):
-    find_session(session_id, token)
+def delete_session(session_id: str, credentials=Depends(session_credentials)):
+    find_session(session_id, *credentials)
     with connection() as con:
         row = con.execute('DELETE FROM sessions WHERE id=? RETURNING video_path', (session_id,)).fetchone()
     if row and row['video_path']:
@@ -307,8 +485,9 @@ def analyze_claim(row):
     }
     model_asset = os.environ.get('TOPTIGER_POSE_MODEL')
     if model_asset:
-        from .pose_analysis import analyze_video
-        result = analyze_video(path, Path(model_asset), row['lead_arm'])
+        from .pose_analysis import MAX_ROUND_SECONDS, analyze_video
+        options = {'max_seconds': MAX_ROUND_SECONDS} if row.get('mode') == 'round' else {}
+        result = analyze_video(path, Path(model_asset), row['lead_arm'], **options)
         result['video_bytes'] = row['video_bytes']
     else:
         try:
@@ -366,15 +545,21 @@ def process_one():
     monitor = threading.Thread(target=heartbeat, args=(row['id'], worker_id, stop), daemon=True)
     monitor.start()
     start = time.monotonic()
+    state = None
     try:
         result = analyze_claim(row)
-        finalize_job(row['id'], worker_id, result)
+        state = finalize_job(row['id'], worker_id, result)
     except Exception:
         # Avoid exposing filesystem paths or exception text to gym members.
-        finalize_job(row['id'], worker_id,
-                     {'message': 'Processing failed. Retry scheduled or limit reached.'}, 'processing error')
+        state = finalize_job(row['id'], worker_id,
+                             {'message': 'Processing failed. Retry scheduled or limit reached.'}, 'processing error')
     finally:
         stop.set()
         monitor.join(timeout=1)
         PROCESSING_SECONDS.observe(time.monotonic() - start)
+    if state in ('completed', 'failed'):
+        try:
+            review_push.notify_review(row.get('member_id'))
+        except Exception:
+            logging.getLogger(__name__).warning('Review push notification failed')
     return True

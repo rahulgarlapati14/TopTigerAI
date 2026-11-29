@@ -11,6 +11,7 @@ from pathlib import Path
 
 ARM = {'left': (11, 13, 15), 'right': (12, 14, 16)}
 MAX_VIDEO_SECONDS = 60
+MAX_ROUND_SECONDS = 180
 
 
 @dataclass(frozen=True)
@@ -35,10 +36,11 @@ def extension_ratio(points: dict[int, Point], arm: str) -> float | None:
 
 def count_extension_cycles(samples: list[tuple[float, float | None]],
                            extended: float = 0.93, reset: float = 0.82,
-                           min_interval: float = 0.35) -> list[float]:
+                           min_interval: float = 0.35, at_peak: bool = False) -> list[float]:
     """Count reset→extended→reset cycles with hysteresis and time separation."""
     state = 'needs_reset'
     last_event = float('-inf')
+    peak_time, peak_ratio = 0.0, 0.0
     events = []
     for timestamp, ratio in samples:
         if ratio is None or not isfinite(ratio):
@@ -50,10 +52,13 @@ def count_extension_cycles(samples: list[tuple[float, float | None]],
         elif state == 'ready':
             if ratio >= extended and timestamp - last_event >= min_interval:
                 state = 'extended'
+                peak_time, peak_ratio = timestamp, ratio
         elif state == 'extended' and ratio <= reset:
-            events.append(round(timestamp, 2))
+            events.append(round(peak_time if at_peak else timestamp, 2))
             last_event = timestamp
             state = 'ready'
+        elif state == 'extended' and ratio > peak_ratio:
+            peak_time, peak_ratio = timestamp, ratio
     return events
 
 
@@ -86,7 +91,22 @@ def summarize_pose_samples(samples: list[tuple[float, float | None]], lead_arm: 
     }
 
 
-def analyze_video(path: Path, model_path: Path, lead_arm: str = 'left') -> dict:
+def summarize_round(samples, duration, dark_fraction):
+    reliable = all(len(arm) >= 10 and sum(ratio is not None for _, ratio in arm) / len(arm) >= .65
+                   for arm in samples.values())
+    if dark_fraction >= .65 or not reliable:
+        return {'quality': 'too_dark' if dark_fraction >= .65 else 'out_of_frame_or_obscured'}
+    events = [{'time': timestamp, 'hand': hand}
+              for hand, arm in samples.items() for timestamp in count_extension_cycles(arm, at_peak=True)]
+    events.sort(key=lambda event: event['time'])
+    left = sum(event['hand'] == 'left' for event in events)
+    return {'quality': 'estimated', 'total': len(events), 'left': left,
+            'right': len(events) - left, 'per_minute': round(len(events) * 60 / duration, 1),
+            'events': events}
+
+
+def analyze_video(path: Path, model_path: Path, lead_arm: str = 'left',
+                  max_seconds: int = MAX_VIDEO_SECONDS) -> dict:
     """Decode a bounded clip and sample up to 10 frames/sec in VIDEO mode."""
     if lead_arm not in ARM:
         raise ValueError('lead_arm must be left or right')
@@ -109,9 +129,9 @@ def analyze_video(path: Path, model_path: Path, lead_arm: str = 'left') -> dict:
     if not isfinite(fps) or fps <= 0 or fps > 240:
         capture.release()
         raise RuntimeError('Invalid video frame rate')
-    if not isfinite(frames_total) or frames_total <= 0 or frames_total / fps > MAX_VIDEO_SECONDS:
+    if not isfinite(frames_total) or frames_total <= 0 or frames_total / fps > max_seconds:
         capture.release()
-        raise RuntimeError(f'Video must be no longer than {MAX_VIDEO_SECONDS} seconds')
+        raise RuntimeError(f'Video must be no longer than {max_seconds} seconds')
 
     options = vision.PoseLandmarkerOptions(
         base_options=python.BaseOptions(model_asset_path=str(model_path)),
@@ -121,7 +141,8 @@ def analyze_video(path: Path, model_path: Path, lead_arm: str = 'left') -> dict:
         min_pose_presence_confidence=0.6,
         min_tracking_confidence=0.6,
     )
-    samples = []
+    samples = {hand: [] for hand in ARM}
+    dark_samples = 0
     count = 0
     stride = max(1, ceil(fps / 10))
     try:
@@ -132,6 +153,7 @@ def analyze_video(path: Path, model_path: Path, lead_arm: str = 'left') -> dict:
                     break
                 if count % stride == 0:
                     timestamp = count / fps
+                    dark_samples += frame[::16, ::16].mean() < 40
                     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                     image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
                     result = landmarker.detect_for_video(image, int(round(timestamp * 1000)))
@@ -139,12 +161,14 @@ def analyze_video(path: Path, model_path: Path, lead_arm: str = 'left') -> dict:
                     if len(result.pose_landmarks) == 1:
                         points = {i: Point(p.x, p.y, p.visibility or 0.0)
                                   for i, p in enumerate(result.pose_landmarks[0])}
-                    samples.append((timestamp, extension_ratio(points, lead_arm)))
+                    for hand in ARM:
+                        samples[hand].append((timestamp, extension_ratio(points, hand)))
                 count += 1
     finally:
         capture.release()
     if count == 0:
         raise RuntimeError('No decodable frames')
-    result = summarize_pose_samples(samples, lead_arm, count)
+    result = summarize_pose_samples(samples[lead_arm], lead_arm, count)
     result['duration_seconds'] = round(count / fps, 2)
+    result['round_summary'] = summarize_round(samples, count / fps, dark_samples / len(samples[lead_arm]))
     return result

@@ -1,8 +1,9 @@
 import { createTiger } from './tiger.js';
+import { loadGymReviews, loadPushSettings, refreshReviewHistory, restoreReview } from './station.js';
 
 const onboarding = ['welcome', 'about', 'measurements', 'goals', 'experience', 'fighter', 'identity'];
 const labels = ['About you', 'Weight and height', 'Boxing goals', 'Experience', 'Choose your tiger', 'Fighter card'];
-const otherScreens = { signup: 'New member sign-up', gym: 'Your corner', round: 'Training', training: 'Video review', calibrate: 'Fuel', 'in-person': 'Gym check-in', store: 'Top Tiger Team Boxing' };
+const otherScreens = { signup: 'New member sign-up', login: 'Member access', gym: 'Your corner', round: 'Training', training: 'Video review', calibrate: 'Fuel', 'in-person': 'Gym check-in', store: 'Top Tiger Team Boxing' };
 const mainTabs = [...document.querySelectorAll('#gym-nav button')];
 const gymNav = document.querySelector('#gym-nav');
 const stage = document.querySelector('#tiger-stage');
@@ -60,13 +61,24 @@ function showScreen(id) {
     signupEmailConfirm.setCustomValidity('');
     signupPasswordConfirm.setCustomValidity('');
   }
+  if (current === 'login' && id !== 'login') document.querySelector('#login-form').reset();
   if (current === 'round' && deadline) pauseRound();
   current = id;
+  if (id === 'about' || id === 'gym') {
+    const destination = document.getElementById(id);
+    const deletion = document.querySelector('#delete-account-panel');
+    if (deletion.parentElement !== destination) {
+      deletion.open = false;
+      deletion.querySelector('form').reset();
+      destination.append(deletion);
+    }
+  }
   const stepNumber = onboarding.indexOf(id);
   for (const screen of [...onboarding, ...Object.keys(otherScreens)]) {
     document.getElementById(screen).hidden = screen !== id;
   }
   document.querySelector('#boxing-header').hidden = id === 'welcome';
+  document.querySelector('#back').disabled = id === 'about' && !savedProfile;
   document.querySelector('#step-label').textContent = stepNumber > 0
     ? stepNumber + ' of ' + labels.length + ' · ' + labels[stepNumber - 1]
     : otherScreens[id] ?? '';
@@ -105,7 +117,14 @@ function showScreen(id) {
     updateStartingPlan();
   }
   if (id === 'calibrate') updateFuel();
-  if (id === 'in-person') updateRoster();
+  if (id === 'training') {
+    refreshReviewHistory();
+    loadPushSettings();
+  }
+  if (id === 'in-person') {
+    updateRoster();
+    loadGymReviews(isCoach);
+  }
   window.scrollTo(0, 0);
   document.getElementById(id + '-title').focus({ preventScroll: true });
 }
@@ -293,18 +312,98 @@ document.querySelectorAll('[data-next]').forEach(button => {
   });
 });
 document.querySelector('#back').addEventListener('click', () => {
-  const previous = { round: 'gym', training: 'gym', calibrate: 'gym', 'in-person': 'gym', store: 'gym', gym: 'identity', signup: 'welcome' };
+  const previous = { about: 'gym', round: 'gym', training: 'gym', calibrate: 'gym', 'in-person': 'gym', store: 'gym', gym: 'identity', signup: 'welcome', login: 'welcome' };
+  if (current === 'about' && !savedProfile) return;
   showScreen(previous[current] ?? onboarding[onboarding.indexOf(current) - 1]);
 });
+
+let savedProfile;
+let isCoach = false;
+const loginForm = document.querySelector('#login-form');
+const ringForm = document.querySelector('#ring-form');
+const backButton = document.querySelector('#back');
+
+async function accountRequest(path, method = 'GET', data) {
+  const response = await fetch('/api/auth/' + path, {
+    method, cache: 'no-store',
+    headers: { 'X-TopTiger-Request': '1', ...(data ? { 'Content-Type': 'application/json' } : {}) },
+    body: data ? JSON.stringify(data) : undefined,
+  });
+  if (response.status === 204) return;
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw Object.assign(new Error(result.detail || 'The account service is unavailable. Try again.'), { status: response.status });
+  }
+  return result;
+}
+
+async function submitAccountForm(form, action) {
+  const button = form.querySelector('button[type=submit]');
+  const message = form.querySelector('.form-status');
+  if (button.disabled) return;
+  button.disabled = true;
+  backButton.disabled = true;
+  message.textContent = '';
+  try {
+    await action();
+  } catch (error) {
+    message.textContent = error.status ? error.message : 'Couldn’t reach the account service. Try again.';
+  } finally {
+    button.disabled = false;
+    backButton.disabled = current === 'about' && !savedProfile;
+  }
+}
+
+function enterAccount(member) {
+  savedProfile = member.profile;
+  isCoach = member.coach === true;
+  document.querySelector('#coach-tools').hidden = !isCoach;
+  if (!savedProfile) {
+    showScreen('about');
+    backButton.disabled = true;
+    return;
+  }
+  const profile = savedProfile;
+  ringName.value = profile.ring_name;
+  tigerType = profile.tiger_type;
+  finish = profile.finish;
+  document.querySelector('#tiger-type').textContent = tigerType ? tigerType + ' tiger · Boxing' : 'Boxing';
+  document.querySelector('input[name="sex"][value="' + (tigerType || 'undisclosed') + '"]').checked = true;
+  document.querySelector('input[name="finish"][value="' + finish + '"]').checked = true;
+  document.querySelector('input[name="experience"][value="' + profile.experience + '"]').checked = true;
+  document.querySelector('#training-months').value = profile.training_months;
+  for (const input of goalsForm.querySelectorAll('input[name="goal"]')) {
+    input.checked = profile.goals.includes(input.value);
+  }
+  showScreen(new URLSearchParams(location.search).get('tab') === 'review' ? 'training' : 'gym');
+  restoreReview();
+}
+
 signup.addEventListener('input', () => {
   signupEmailConfirm.setCustomValidity('');
   signupPasswordConfirm.setCustomValidity('');
 });
 signup.addEventListener('submit', event => {
   event.preventDefault();
-  signupEmailConfirm.setCustomValidity(signupEmail.value === signupEmailConfirm.value ? '' : 'Email addresses must match.');
+  signupEmailConfirm.setCustomValidity(signupEmail.value.toLowerCase() === signupEmailConfirm.value.toLowerCase() ? '' : 'Email addresses must match.');
   signupPasswordConfirm.setCustomValidity(signupPassword.value === signupPasswordConfirm.value ? '' : 'Passwords must match.');
-  if (signup.reportValidity()) showScreen('about');
+  if (!signup.reportValidity()) return;
+  submitAccountForm(signup, async () => {
+    enterAccount(await accountRequest('signup', 'POST', {
+      email: signupEmail.value, password: signupPassword.value,
+      first_name: document.querySelector('#signup-first').value,
+      last_name: document.querySelector('#signup-last').value,
+    }));
+  });
+});
+loginForm.addEventListener('submit', event => {
+  event.preventDefault();
+  submitAccountForm(loginForm, async () => {
+    enterAccount(await accountRequest('login', 'POST', {
+      email: document.querySelector('#login-email').value,
+      password: document.querySelector('#login-password').value,
+    }));
+  });
 });
 document.querySelector('#about-form').addEventListener('submit', event => {
   event.preventDefault();
@@ -312,6 +411,7 @@ document.querySelector('#about-form').addEventListener('submit', event => {
   tigerType = sex === 'undisclosed' ? '' : sex;
   document.querySelector('#tiger-type').textContent = tigerType ? tigerType + ' tiger · Boxing' : 'Boxing';
   showScreen('measurements');
+  backButton.disabled = false;
 });
 document.querySelector('#measurements-form').addEventListener('submit', event => {
   event.preventDefault();
@@ -331,12 +431,44 @@ experienceForm.addEventListener('submit', event => {
   event.preventDefault();
   showScreen('fighter');
 });
-document.querySelector('#ring-form').addEventListener('submit', event => {
+ringForm.addEventListener('submit', event => {
   event.preventDefault();
-  showScreen('gym');
+  submitAccountForm(ringForm, async () => {
+    savedProfile = await accountRequest('profile', 'PUT', {
+      ring_name: ringName.value.trim(), tiger_type: tigerType, finish,
+      goals: new FormData(goalsForm).getAll('goal'),
+      experience: new FormData(experienceForm).get('experience'),
+      training_months: Number(document.querySelector('#training-months').value),
+    });
+    showScreen('gym');
+    restoreReview();
+  });
+});
+document.querySelectorAll('[data-logout]').forEach(button => {
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      await accountRequest('logout', 'POST');
+      location.reload();
+    } catch (error) {
+      button.nextElementSibling.textContent = error.message;
+      button.disabled = false;
+    }
+  });
+});
+const deleteAccountForm = document.querySelector('#delete-account-form');
+deleteAccountForm.addEventListener('submit', event => {
+  event.preventDefault();
+  submitAccountForm(deleteAccountForm, async () => {
+    await accountRequest('delete-account', 'POST', { password: document.querySelector('#delete-account-password').value });
+    location.reload();
+  });
 });
 document.querySelector('.finishes').addEventListener('change', event => {
   finish = event.target.value;
   paintTiger();
 });
 new ResizeObserver(paintTiger).observe(canvas);
+accountRequest('me').then(member => {
+  if (current === 'welcome') enterAccount(member);
+}).catch(() => {});

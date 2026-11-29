@@ -191,6 +191,9 @@ select, input[type=file], input[type=text], input[type=number], input[type=email
   color: inherit;
 }
 .profile-form { gap: 12px; }
+.profile-form > label:has(input) { display: grid; gap: 5px; }
+.form-status:empty { display: none; }
+.form-status { color: var(--accent); }
 .profile-form .primary { margin-top: 8px; }
 .signup-fields legend { margin-bottom: 10px; font-weight: 750; }
 .signup-fields label { display: grid; gap: 5px; }
@@ -291,6 +294,16 @@ summary { cursor: pointer; padding-block: 6px; }
 .video-actions { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; }
 .video-actions .primary { justify-content: center; }
 #clip-selection { overflow-wrap: anywhere; }
+#stop-sharing { width: 100%; margin-bottom: 8px; }
+.review-history { display: grid; gap: 12px; }
+.review-push-button { width: 100%; }
+.review-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.review-stats div { border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.review-stats dd { margin: 4px 0 0; color: var(--accent); font-size: 1.1rem; font-weight: 750; }
+#review-video, .private-review-video { width: 100%; max-height: 340px; background: var(--ink); border-radius: 8px; }
+.review-timeline { display: flex; gap: 8px; flex-wrap: wrap; }
+.review-timeline button { padding-inline: 10px; font-size: .85rem; }
+#review-history button, #coach-reviews button { width: 100%; text-align: left; padding-inline: 10px; }
 .fuel-totals { display: grid; align-items: center; grid-template-columns: 100px 1fr; gap: 14px; }
 .fuel-ring { display: grid; align-content: center; justify-items: center; min-height: 95px; border: 3px solid var(--line); border-radius: 50%; }
 .fuel-ring strong { font-size: 1.35rem; }

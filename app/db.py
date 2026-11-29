@@ -34,6 +34,7 @@ def connection():
     else:
         raw = sqlite3.connect(DB_PATH, timeout=10)
         raw.row_factory = sqlite3.Row
+        raw.execute('PRAGMA foreign_keys=ON')
         raw.execute('PRAGMA busy_timeout=10000')
         raw.execute('PRAGMA journal_mode=WAL')
         try:

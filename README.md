@@ -28,6 +28,40 @@ python -m app.worker
 
 Visit http://localhost:8000 or run `docker compose up --build`.
 
+Create an account to begin boxing setup. Returning members can sign in to recover their fighter
+profile and latest video review. SQLite and PostgreSQL create the member tables automatically on
+startup. Passwords use salted scrypt hashes. The app stores a hash of each eight-hour browser session
+token and invalidates it on sign-out. Use HTTPS outside loopback development. The cloud pilot keeps
+its existing Caddy access gate in front of member sign-in.
+
+New video reviews require a member account. Existing station tools and the native pilot can still
+use token-based reviews when `TOPTIGER_ALLOW_LEGACY_SESSIONS=1` is set on the API process in a
+trusted test or pilot deployment. Previously issued tokens still work for their original unowned
+reviews, including deletion. Member-owned reviews always require the owning browser session.
+
+Accounts store an email, a name, and the fighter profile used to restore onboarding selections.
+Age, measurements, meal logs, and timed-round progress stay in the page. Email verification and
+password recovery are not connected to a mail service.
+
+Review supports short clips and rounds of up to three minutes. When the pose model is configured,
+results include experimental two-hand extension counts, pace, a seekable timeline, and prompts to
+re-record dark or obscured clips. These estimates do not distinguish jab, cross, hook, or uppercut.
+Review history summarizes the latest 100 reviews per member. When pilot video retention is enabled,
+completed member summaries and notes remain after the video expires, until the member deletes them.
+
+Members can share a clip with gym coaches or enter an eligible round on the leaderboard. Both
+choices are off by default and can be revoked from the review. To grant coach access, confirm
+the staff member’s account through your gym’s administrative process and insert its member ID in
+`coaches(member_id)` in the database. Public signup cannot grant coach access.
+
+To enable optional review notifications, configure `TOPTIGER_PUSH_PUBLIC_KEY` for the API and
+`TOPTIGER_PUSH_PRIVATE_KEY` and `TOPTIGER_PUSH_SUBJECT` for the worker. Use a matching VAPID
+key pair and a subject such as a `mailto:` contact for your gym. Notifications contain only a generic
+completion message. The subscription stops being active when its sign-in expires or is signed out.
+On iPhone, open the app from the Home Screen over HTTPS before enabling Web Push.
+
+See the [delivery tracker](docs/delivery-tracker.md) for shipped features and open work.
+
 ## Tests
 
 ```bash

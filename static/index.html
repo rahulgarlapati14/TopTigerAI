@@ -8,7 +8,6 @@
   <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="stylesheet" href="/static/boxing.css">
   <title>TopTigerAI</title>
-  <script src="/static/station.js" defer></script>
   <script type="module" src="/static/boxing.js"></script>
 </head>
 <body>
@@ -20,8 +19,8 @@
         <p>Get a filming suggestion from a short solo boxing clip.</p>
       </div>
       <div class="welcome-actions">
-        <button class="primary" type="button" data-next="about">Get started <span aria-hidden="true">→</span></button>
-        <button class="secondary" type="button" data-next="signup">New member sign-up</button>
+        <button class="primary" type="button" data-next="signup">Create an account <span aria-hidden="true">→</span></button>
+        <button class="secondary" type="button" data-next="login">Sign in</button>
       </div>
     </section>
 
@@ -37,41 +36,40 @@
     <section class="screen" id="signup" aria-labelledby="signup-title" hidden>
       <div class="heading">
         <h2 id="signup-title" tabindex="-1">New member sign-up</h2>
-        <p class="muted">Use sample details to try the form. This preview doesn't create an account.</p>
       </div>
-      <form id="signup-form" class="panel profile-form" autocomplete="off">
+      <form id="signup-form" class="panel profile-form" method="post">
         <fieldset class="signup-fields">
           <legend>Account information</legend>
-          <label>Email address <input id="signup-email" type="email" autocapitalize="off" required></label>
+          <label>Email address <input id="signup-email" type="email" autocomplete="username" maxlength="254" autocapitalize="off" required></label>
           <label>Confirm email address <input id="signup-email-confirm" type="email" autocapitalize="off" required></label>
-          <label>Password <input id="signup-password" type="password" autocomplete="new-password" required></label>
+          <label>Password <input id="signup-password" type="password" autocomplete="new-password" minlength="15" maxlength="128" aria-describedby="password-note" required></label>
+          <p id="password-note" class="muted">Use 15 characters or more.</p>
           <label>Confirm password <input id="signup-password-confirm" type="password" autocomplete="new-password" required></label>
         </fieldset>
         <fieldset class="signup-fields">
           <legend>Personal information</legend>
-          <label>First name <input type="text" required></label>
-          <label>Last name <input type="text" required></label>
+          <label>First name <input id="signup-first" type="text" autocomplete="given-name" maxlength="80" required></label>
+          <label>Last name <input id="signup-last" type="text" autocomplete="family-name" maxlength="80" required></label>
         </fieldset>
-        <details>
-          <summary>Address and phone (optional)</summary>
-          <fieldset class="signup-fields" aria-label="Address and phone">
-            <label>Address line 1 <input type="text"></label>
-            <label>Address line 2 <input type="text"></label>
-            <label>City <input type="text"></label>
-            <label>State or province <input type="text"></label>
-            <label>Postal code <input type="text"></label>
-            <label>Country <input type="text"></label>
-            <label>Phone number <input type="tel"></label>
-          </fieldset>
-        </details>
+        <p class="form-status" role="status"></p>
         <button class="primary" type="submit">Continue to boxing setup <span aria-hidden="true">→</span></button>
+      </form>
+    </section>
+
+    <section class="screen" id="login" aria-labelledby="login-title" hidden>
+      <div class="heading"><h2 id="login-title" tabindex="-1">Sign in</h2></div>
+      <form id="login-form" class="panel profile-form" method="post">
+        <label>Email address <input id="login-email" type="email" autocomplete="username" autocapitalize="off" maxlength="254" required></label>
+        <label>Password <input id="login-password" type="password" autocomplete="current-password" maxlength="128" required></label>
+        <p class="form-status" role="status"></p>
+        <button class="primary" type="submit">Sign in <span aria-hidden="true">→</span></button>
       </form>
     </section>
 
     <section class="screen" id="about" aria-labelledby="about-title" hidden>
       <div class="heading">
         <h2 id="about-title" tabindex="-1">About you</h2>
-        <p class="muted">We use your sex selection to choose your tiger. Your answers stay on this page.</p>
+        <p class="muted">We save your tiger variant with your fighter profile. Your age stays on this page.</p>
       </div>
       <form id="about-form" class="panel profile-form">
         <label for="age">Age in years</label>
@@ -85,6 +83,17 @@
         </fieldset>
         <button class="primary" type="submit">Continue <span aria-hidden="true">→</span></button>
       </form>
+      <button class="secondary" type="button" data-logout>Sign out</button>
+      <p class="form-status logout-status" role="status"></p>
+      <details class="panel" id="delete-account-panel">
+        <summary>Delete my data</summary>
+        <form id="delete-account-form" class="profile-form" method="post">
+          <p>This permanently deletes your account, fighter profile, and reviews.</p>
+          <label>Confirm your password <input id="delete-account-password" type="password" autocomplete="current-password" maxlength="128" required></label>
+          <button type="submit" class="secondary">Permanently delete account</button>
+          <p class="form-status" role="status"></p>
+        </form>
+      </details>
     </section>
 
     <section class="screen" id="measurements" aria-labelledby="measurements-title" hidden>
@@ -140,7 +149,7 @@
           <label><input type="radio" name="experience" value="skilled"><span><strong>Skilled</strong><small>Train regularly and want focused feedback</small></span></label>
         </fieldset>
         <label for="training-months">How many months have you trained?</label>
-        <input id="training-months" type="number" inputmode="numeric" min="0" step="1" aria-describedby="months-note" required>
+        <input id="training-months" type="number" inputmode="numeric" min="0" max="1500" step="1" aria-describedby="months-note" required>
         <p id="months-note" class="muted">Enter 0 if you’re just getting started.</p>
         <button class="primary" type="submit">Continue <span aria-hidden="true">→</span></button>
       </form>
@@ -170,6 +179,7 @@
       <form id="ring-form">
         <label for="ring-name">Ring name <span class="muted">(optional)</span></label>
         <input id="ring-name" type="text" maxlength="20" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="e.g. Southpaw">
+        <p class="form-status" role="status"></p>
         <button class="primary" type="submit">Enter the gym <span aria-hidden="true">→</span></button>
       </form>
     </section>
@@ -205,6 +215,8 @@
           <a class="secondary" href="tel:+17049981961">Call the gym</a>
         </div>
       </details>
+      <button class="secondary" type="button" data-logout>Sign out</button>
+      <p class="form-status logout-status" role="status"></p>
     </section>
 
     <section class="screen" id="round" aria-labelledby="round-title" hidden>
@@ -233,10 +245,20 @@
         <button class="secondary" type="button" id="record-video">Record</button>
         <button class="primary" type="button" id="choose-video">Upload a video</button>
       </div>
+      <button class="secondary" id="new-review" type="button" hidden>Start another review</button>
+      <div id="review-push-controls" hidden>
+        <button class="secondary review-push-button" id="review-push-button" type="button">Notify me when reviews finish</button>
+        <p class="form-status" id="review-push-status" role="status"></p>
+      </div>
       <h3>Round review</h3>
 
       <section id="result" class="panel" aria-labelledby="result-title" hidden>
-        <h2 id="result-title" tabindex="-1">Filming suggestion</h2>
+        <h2 id="result-title" tabindex="-1">Session summary</h2>
+        <p id="review-quality" role="status"></p>
+        <dl id="review-stats" class="review-stats" hidden></dl>
+        <video id="review-video" controls playsinline preload="metadata" hidden aria-label="Your reviewed clip"></video>
+        <div id="review-timeline" class="review-timeline" aria-label="Estimated movement timeline" hidden></div>
+        <ul id="member-coach-notes" class="meal-list" aria-label="Coach notes" hidden></ul>
         <p id="tip"></p>
         <p id="source" class="muted"></p>
         <details>
@@ -248,6 +270,8 @@
       <section class="panel" aria-label="Video review">
         <form id="upload-form">
           <fieldset id="upload-fields">
+            <label for="review-mode">Recording mode</label>
+            <select id="review-mode"><option value="clip">Short clip · up to 1 minute</option><option value="round">Round · up to 3 minutes</option></select>
             <label for="lead-arm">Lead arm</label>
             <select id="lead-arm">
               <option value="left">Left</option>
@@ -255,16 +279,25 @@
             </select>
             <input id="video" type="file" accept="video/*,.mp4,.mov,.webm" hidden>
             <p id="clip-selection" class="muted" role="status">No clip selected</p>
-            <p id="limits" class="muted">MP4, MOV or WebM. Up to 60 seconds and 25 MB.</p>
+            <p id="limits" class="muted">MP4, MOV or WebM. Up to 25 MB for a clip or 250 MB for a round. Keep both arms in frame.</p>
             <label class="consent">
               <input id="consent" type="checkbox" required>
-              <span>I’m 18 or older, have permission to record, and consent to uploading this clip for analysis. Only I appear in the video.</span>
+              <span>I’m 18 or older, have permission to record, and consent to uploading this clip and saving its analysis in my history. Only I appear in the video.</span>
             </label>
+            <label class="consent"><input id="share-review" type="checkbox"> Share this clip with gym coaches for feedback.</label>
+            <label class="consent" id="leaderboard-option" hidden><input id="share-leaderboard" type="checkbox"> Enter this round’s estimated count on the gym leaderboard. A ring name is required.</label>
             <button class="primary" id="analyze-submit" type="submit" disabled>Get suggestion <span aria-hidden="true">→</span></button>
           </fieldset>
         </form>
         <p id="status" role="status" aria-live="polite"></p>
+        <button type="button" class="secondary" id="stop-sharing" hidden>Stop sharing this review</button>
         <button id="delete" type="button" hidden>Delete session and video</button>
+      </section>
+      <section class="panel review-history" aria-labelledby="review-history-title">
+        <h3 id="review-history-title">Review history</h3>
+        <p id="review-bests" class="muted"></p>
+        <ul id="review-weeks" class="meal-list"></ul>
+        <ul id="review-history" class="meal-list"></ul>
       </section>
     </section>
 
@@ -314,6 +347,24 @@
       <h3>Tigers in the gym</h3>
       <p id="roster-empty" class="panel muted">Check in to see your tiger on the roster.</p>
       <ul id="gym-roster" class="meal-list" hidden></ul>
+      <section class="panel review-history">
+        <h3>Round leaderboard</h3>
+        <p class="muted">Opt-in rounds with an estimated count and at least 2:50 of video.</p>
+        <ul id="leaderboard" class="meal-list" aria-label="Round leaderboard"></ul>
+      </section>
+      <section class="panel review-history" id="coach-tools" hidden>
+        <h3>Shared member clips</h3>
+        <ul id="coach-reviews" class="meal-list"></ul>
+        <video id="coach-video" class="private-review-video" controls playsinline preload="metadata" hidden aria-label="Shared member clip"></video>
+        <ul id="coach-notes" class="meal-list" aria-label="Notes on shared clip" hidden></ul>
+        <form id="coach-note-form" class="profile-form" hidden>
+          <label for="coach-note">Note at the current playback time</label>
+          <input id="coach-note" type="text" maxlength="500" required>
+          <label class="consent"><input id="coach-flag" type="checkbox"> Flag this moment</label>
+          <button class="primary" type="submit">Save coach note</button>
+        </form>
+        <p id="coach-status" role="status"></p>
+      </section>
     </section>
 
     <section class="screen" id="store" aria-labelledby="store-title" hidden>

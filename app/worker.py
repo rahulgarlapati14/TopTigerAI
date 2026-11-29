@@ -12,7 +12,11 @@ from .main import process_one
 def expire_pilot_data(hours: int):
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     with connection() as con:
-        con.execute('DELETE FROM sessions WHERE updated_at < ?', (cutoff.isoformat(),))
+        con.execute('''UPDATE sessions SET video_path=NULL, video_bytes=NULL WHERE
+            updated_at < ? AND member_id IS NOT NULL AND status='completed' AND video_path IS NOT NULL''',
+                    (cutoff.isoformat(),))
+        con.execute('''DELETE FROM sessions WHERE updated_at < ?
+            AND (member_id IS NULL OR status<>'completed')''', (cutoff.isoformat(),))
     for path in UPLOAD_DIR.iterdir():
         try:
             if path.is_file() and path.stat().st_mtime < cutoff.timestamp():

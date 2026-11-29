@@ -19,6 +19,60 @@ from app.db import connection
 client = TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def legacy_station_mode(monkeypatch):
+    monkeypatch.setenv('TOPTIGER_ALLOW_LEGACY_SESSIONS', '1')
+
+
+def test_member_auth_profile_and_video_ownership(monkeypatch):
+    monkeypatch.delenv('TOPTIGER_ALLOW_LEGACY_SESSIONS')
+    headers = {'X-TopTiger-Request': '1'}
+    password = 'a long sample password'
+    create = {'station_id': 'demo-station', 'consent': True}
+    with TestClient(app, base_url='https://localhost') as alice, TestClient(app, base_url='https://localhost') as bob:
+        assert bob.post('/api/sessions', json=create).status_code == 401
+        for browser, name in ((alice, 'alice'), (bob, 'bob')):
+            details = {'email': name + '@example.com', 'password': password, 'first_name': name, 'last_name': 'Boxer'}
+            assert browser.post('/api/auth/signup', json=details).status_code == 403
+            result = browser.post('/api/auth/signup', json=details, headers=headers)
+            assert result.status_code == 201, result.text
+            assert result.json()['profile'] is None
+            assert all(flag in result.headers['set-cookie'].lower()
+                       for flag in ('secure', 'httponly', 'samesite=strict'))
+        with connection() as db:
+            stored = db.execute('SELECT password_hash FROM members WHERE email=?', ('alice@example.com',)).fetchone()
+            assert password not in stored['password_hash']
+            cookie = alice.cookies.get('toptiger_member')
+            assert db.execute('SELECT 1 FROM member_sessions WHERE token_hash=?', (cookie,)).fetchone() is None
+
+        profile = {'ring_name': 'Southpaw', 'tiger_type': '', 'finish': 'amber',
+                   'experience': 'rookie', 'training_months': 3, 'goals': ['basics']}
+        assert alice.put('/api/auth/profile', json=profile, headers=headers).json() == profile
+        assert alice.post('/api/sessions', json=create).status_code == 403
+        created = alice.post('/api/sessions', json=create, headers=headers)
+        assert created.status_code == 201
+        assert 'session_token' not in created.json()
+        sid = created.json()['session_id']
+        path = '/api/sessions/' + sid
+        assert alice.get('/api/sessions/current').json() == {'session_id': sid}
+        assert bob.get('/api/sessions/current').json() == {'session_id': None}
+        assert bob.get(path).status_code == 404
+        assert bob.delete(path, headers=headers).status_code == 404
+        video = {'video': ('clip.mp4', b'\x00\x00\x00\x18ftypisom' + b'0' * 32, 'video/mp4')}
+        assert bob.post(path + '/video', headers=headers, files=video).status_code == 404
+        assert alice.post(path + '/video', headers=headers, files=video).status_code == 202
+        assert alice.get(path).json()['status'] == 'queued'
+        assert alice.post('/api/auth/logout', headers=headers).status_code == 204
+        assert alice.get('/api/auth/me').status_code == 401
+        assert alice.get('/api/auth/me', headers={'Cookie': 'toptiger_member=' + cookie}).status_code == 401
+        assert alice.get(path).status_code == 401
+        login = {'email': 'ALICE@example.com', 'password': password}
+        assert alice.post('/api/auth/login', headers=headers, json={**login, 'password': 'wrong'}).status_code == 401
+        restored = alice.post('/api/auth/login', headers=headers, json=login)
+        assert restored.json()['profile'] == profile, restored.text
+        assert alice.delete(path, headers=headers).status_code == 200
+
+
 def start():
     res = client.post('/api/sessions', json={'station_id':'demo-station','consent':True})
     assert res.status_code == 201
@@ -27,6 +81,73 @@ def start():
 
 def auth(session):
     return {'X-Session-Token': session['session_token']}
+
+
+def test_shared_round_permissions_history_and_data_deletion(monkeypatch):
+    monkeypatch.delenv('TOPTIGER_ALLOW_LEGACY_SESSIONS')
+    headers = {'X-TopTiger-Request': '1'}
+    password = 'a long sample password'
+    with TestClient(app, base_url='https://localhost') as member, TestClient(app, base_url='https://localhost') as coach:
+        for browser, name in [(member, 'round-owner'), (coach, 'round-coach')]:
+            body = {'email': name + '@example.com', 'password': password, 'first_name': name, 'last_name': 'Boxer'}
+            assert browser.post('/api/auth/signup', json=body, headers=headers).status_code == 201
+        profile = {'ring_name': 'Test tiger', 'tiger_type': '', 'finish': 'amber',
+                   'experience': 'rookie', 'training_months': 4, 'goals': ['basics']}
+        assert member.put('/api/auth/profile', json=profile, headers=headers).status_code == 200
+        assert coach.get('/api/sessions/coach').status_code == 403
+        with connection() as db:
+            db.execute("INSERT INTO coaches (member_id) SELECT id FROM members WHERE email='round-coach@example.com'")
+        options = {'station_id': 'demo-station', 'consent': True, 'mode': 'round',
+                   'share_with_coach': True, 'enter_leaderboard': True}
+        created = member.post('/api/sessions', json=options, headers=headers)
+        assert created.status_code == 201
+        sid = created.json()['session_id']
+        path = '/api/sessions/' + sid
+        assert coach.get('/api/sessions/coach').json() == []
+        video = {'video': ('clip.mp4', b'\x00\x00\x00\x18ftypisom' + b'0' * 32, 'video/mp4')}
+        assert member.post(path + '/video', headers=headers, files=video).status_code == 202
+        assert coach.get(path + '/video', headers={'Range': 'bytes=0-5'}).status_code == 206
+        assert coach.get(path).status_code == 404
+        note = {'time_seconds': 2, 'note': 'Coach feedback', 'flagged': True}
+        assert member.post(path + '/notes', json=note, headers=headers).status_code == 403
+        assert coach.post(path + '/notes', json=note, headers=headers).status_code == 201
+        assert member.get(path + '/notes').json()[0]['note'] == 'Coach feedback'
+        with connection() as db:
+            import json
+            result = {'duration_seconds': 180, 'round_summary': {'quality': 'estimated', 'total': 20, 'events': []}}
+            db.execute("UPDATE sessions SET status='completed', result_json=? WHERE id=?", (json.dumps(result), sid))
+        history = member.get('/api/sessions/history').json()
+        assert history[0]['summary']['total'] == 20
+        assert 'events' not in history[0]['summary']
+        assert coach.get('/api/sessions/leaderboard').json() == [{'ring_name': 'Test tiger', 'total': 20}]
+        assert member.post(path + '/stop-sharing', headers=headers).status_code == 204
+        assert coach.get(path + '/video').status_code == 404
+        assert coach.get('/api/sessions/leaderboard').json() == []
+        assert member.post('/api/auth/delete-account', json={'password': password}, headers=headers).status_code == 204
+        assert member.get('/api/auth/me').status_code == 401
+        with connection() as db:
+            assert db.execute('SELECT id FROM sessions WHERE id=?', (sid,)).fetchone() is None
+            assert db.execute('SELECT id FROM review_notes WHERE session_id=?', (sid,)).fetchone() is None
+
+
+def test_push_opt_in_is_session_bound_and_rejects_unsupported_endpoints(monkeypatch):
+    monkeypatch.setenv('TOPTIGER_PUSH_PUBLIC_KEY', 'sample-test-key')
+    headers = {'X-TopTiger-Request': '1'}
+    body = {'email': 'push-member@example.com', 'password': 'a long sample password',
+            'first_name': 'Test', 'last_name': 'Boxer'}
+    with TestClient(app, base_url='https://localhost') as member:
+        assert member.get('/api/auth/push').status_code == 401
+        assert member.post('/api/auth/signup', json=body, headers=headers).status_code == 201
+        subscription = {'endpoint': 'https://localhost/fcm/send/test',
+                        'keys': {'auth': 'A' * 22, 'p256dh': 'B' * 87}}
+        assert member.put('/api/auth/push', json=subscription, headers=headers).status_code == 422
+        subscription['endpoint'] = 'https://fcm.googleapis.com/fcm/send/test'
+        assert member.put('/api/auth/push', json=subscription, headers=headers).status_code == 204
+        assert member.get('/api/auth/push').json()['enabled'] is True
+        assert member.post('/api/auth/logout', headers=headers).status_code == 204
+        with connection() as db:
+            assert db.execute('SELECT 1 FROM review_push_subscriptions WHERE endpoint=?',
+                              (subscription['endpoint'],)).fetchone() is None
 
 
 def test_consent_required():
