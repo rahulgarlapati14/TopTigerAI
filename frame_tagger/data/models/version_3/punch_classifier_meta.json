@@ -1,0 +1,42 @@
+{
+  "trained_at": "2026-11-30T20:26:12.110324+00:00",
+  "videos_used": [
+    "training_4_2.mp4",
+    "training_6_1.mp4",
+    "training_6_2_2.mp4",
+    "training_6_5_1.mp4"
+  ],
+  "num_videos": 4,
+  "samples_total": 1511,
+  "samples_per_class": {
+    "none": 1376,
+    "jab": 62,
+    "cross": 73
+  },
+  "skipped_missing_pose": 128,
+  "feature_dim": 183,
+  "cv": {
+    "folds": 5,
+    "macro_f1": 0.857,
+    "per_class": {
+      "none": {
+        "precision": 0.987,
+        "recall": 0.975,
+        "f1": 0.981,
+        "support": 1376
+      },
+      "jab": {
+        "precision": 0.63,
+        "recall": 0.742,
+        "f1": 0.681,
+        "support": 62
+      },
+      "cross": {
+        "precision": 0.873,
+        "recall": 0.945,
+        "f1": 0.908,
+        "support": 73
+      }
+    }
+  }
+}

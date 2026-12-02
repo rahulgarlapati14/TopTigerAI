@@ -1,0 +1,5 @@
+data/frames/
+data/uploads/
+data/landmarks/
+__pycache__/
+*.pyc

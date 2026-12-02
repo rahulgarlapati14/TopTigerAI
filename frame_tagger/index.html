@@ -1,0 +1,1117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TopTigerAI · Frame Tagger</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --panel: #131822;
+      --panel-2: #192130;
+      --border: #273246;
+      --text: #eef2f7;
+      --muted: #8b9bb4;
+      --jab: #22d3ee;
+      --jab-bg: rgba(34, 211, 238, 0.16);
+      --cross: #f97316;
+      --cross-bg: rgba(249, 115, 22, 0.18);
+      --none: #94a3b8;
+      --none-bg: rgba(148, 163, 184, 0.16);
+      --accent: #3b82f6;
+      --green: #22c55e;
+      --danger: #ef4444;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Top Header */
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--cross);
+      box-shadow: 0 0 10px var(--cross);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    select, button, a.btn {
+      font: inherit;
+      font-size: 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 7px 12px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, transform 0.05s;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    button:hover:not(:disabled), a.btn:hover { background: #222c3f; border-color: #3a4a66; }
+    button:active:not(:disabled) { transform: translateY(1px); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    button.primary:hover:not(:disabled) { background: #2563eb; }
+
+    button.save-btn.dirty {
+      background: var(--green);
+      border-color: var(--green);
+      color: #06210f;
+      font-weight: 700;
+    }
+
+    /* Stats Bar */
+    .stats-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 18px;
+      background: #0e131b;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .pill.jab { border-color: rgba(34, 211, 238, 0.45); color: var(--jab); background: var(--jab-bg); }
+    .pill.cross { border-color: rgba(249, 115, 22, 0.45); color: var(--cross); background: var(--cross-bg); }
+    .pill.none { border-color: rgba(148, 163, 184, 0.4); color: var(--none); background: var(--none-bg); }
+
+    .save-status { color: var(--muted); font-size: 12px; }
+    .save-status.dirty { color: #fbbf24; font-weight: 600; }
+    .save-status.saved { color: #4ade80; }
+
+    /* Main Layout */
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 330px;
+      gap: 14px;
+      padding: 14px 18px;
+      min-height: 0;
+    }
+    @media (max-width: 960px) {
+      main { grid-template-columns: 1fr; }
+    }
+
+    /* Viewer Column */
+    .viewer-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .stage {
+      position: relative;
+      background: #05070a;
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 360px;
+      max-height: 60vh;
+      border: 1px solid #1e2636;
+    }
+    .stage img {
+      max-width: 100%;
+      max-height: 60vh;
+      object-fit: contain;
+      display: block;
+      user-select: none;
+      border: 2px solid #facc15;
+      border-radius: 6px;
+      box-shadow: 0 0 20px rgba(250, 204, 21, 0.35), 0 0 6px rgba(253, 224, 71, 0.55);
+    }
+
+    .hud-left, .hud-right {
+      position: absolute;
+      top: 10px;
+      padding: 6px 11px;
+      border-radius: 8px;
+      background: rgba(9, 12, 18, 0.82);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .hud-left { left: 10px; }
+    .hud-right { right: 10px; text-transform: uppercase; letter-spacing: 0.05em; }
+    .hud-right.jab { color: var(--jab); border-color: var(--jab); background: rgba(11, 30, 36, 0.9); }
+    .hud-right.cross { color: var(--cross); border-color: var(--cross); background: rgba(42, 20, 10, 0.9); }
+    .hud-right.none { color: var(--none); border-color: var(--none); }
+
+    /* Timeline Bar */
+    .timeline-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .timeline-canvas {
+      width: 100%;
+      height: 22px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      display: block;
+      background: #0f141e;
+    }
+
+    /* Filmstrip */
+    .filmstrip {
+      display: grid;
+      grid-template-columns: repeat(9, 1fr);
+      gap: 6px;
+    }
+    .thumb {
+      position: relative;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 2px solid var(--border);
+      background: #070a0f;
+      cursor: pointer;
+      aspect-ratio: 16 / 9;
+    }
+    .thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .thumb.tag-jab { border-color: var(--jab); }
+    .thumb.tag-cross { border-color: var(--cross); }
+    .thumb.tag-none { border-color: var(--none); }
+    .thumb.active,
+    .thumb.active.tag-jab,
+    .thumb.active.tag-cross,
+    .thumb.active.tag-none {
+      border: 3px solid #fde047;
+      box-shadow: 0 0 14px rgba(250, 204, 21, 0.85), 0 0 0 2px rgba(253, 224, 71, 0.45);
+      transform: translateY(-1px);
+      z-index: 2;
+    }
+    .thumb.active .thumb-badge {
+      color: #fde047;
+      background: rgba(15, 18, 24, 0.9);
+    }
+    .thumb-badge {
+      position: absolute;
+      bottom: 2px;
+      left: 2px;
+      right: 2px;
+      font-size: 10px;
+      font-weight: 700;
+      text-align: center;
+      background: rgba(0, 0, 0, 0.72);
+      color: #fff;
+      padding: 1px 3px;
+      border-radius: 3px;
+    }
+
+    /* Controls Sidebar */
+    .controls-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .section-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+
+    .tag-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .tag-btn {
+      padding: 14px 10px;
+      font-size: 15px;
+      font-weight: 700;
+      justify-content: space-between;
+      border-width: 2px;
+    }
+    .tag-btn .kbd {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--muted);
+    }
+    .tag-btn.jab { border-color: rgba(34, 211, 238, 0.45); color: var(--jab); }
+    .tag-btn.jab.selected, .tag-btn.jab:hover { background: var(--jab-bg); border-color: var(--jab); }
+    .tag-btn.cross { border-color: rgba(249, 115, 22, 0.45); color: var(--cross); }
+    .tag-btn.cross.selected, .tag-btn.cross:hover { background: var(--cross-bg); border-color: var(--cross); }
+    .tag-btn.none { border-color: rgba(148, 163, 184, 0.35); color: #cbd5e1; }
+    .tag-btn.none.selected, .tag-btn.none:hover { background: var(--none-bg); border-color: var(--none); }
+    .tag-btn.clear { border-color: rgba(239, 68, 68, 0.35); color: #fca5a5; }
+    .tag-btn.clear:hover { background: rgba(239, 68, 68, 0.14); border-color: var(--danger); }
+
+    .nav-row {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+    }
+    .nav-row button { justify-content: center; padding: 8px 4px; font-weight: 600; }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: #cbd5e1;
+      cursor: pointer;
+    }
+
+    .range-box {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .range-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .range-actions button { justify-content: center; font-size: 12px; padding: 6px 8px; }
+
+    .shortcuts {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.6;
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+    }
+    code {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: var(--text);
+      font-size: 11px;
+    }
+
+    .empty-state {
+      padding: 40px 20px;
+      text-align: center;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>TopTigerAI · Frame Tagger</span>
+    </div>
+    <div class="toolbar">
+      <input type="file" id="uploadInput" accept=".mp4,.webm,.mov,.mkv,.avi,video/*" style="display:none;" />
+      <button id="uploadBtn" class="primary">Upload Video</button>
+      <select id="videoSelect" title="Select video"></select>
+      <select id="fpsSelect" title="Extraction FPS">
+        <option value="10">10 fps</option>
+        <option value="15" selected>15 fps</option>
+        <option value="30">30 fps (native)</option>
+      </select>
+      <button id="splitBtn">Split into Frames</button>
+      <button id="saveBtn" class="save-btn">Save Labels</button>
+      <a id="exportLink" class="btn" href="#" download>Export CSV</a>
+    </div>
+  </header>
+
+  <div class="stats-bar">
+    <div class="pills">
+      <span class="pill" id="statTotal">Frames: 0</span>
+      <span class="pill jab" id="statJab">Jab: 0</span>
+      <span class="pill cross" id="statCross">Cross: 0</span>
+      <span class="pill none" id="statNone">None: 0</span>
+      <span class="pill" id="statUntagged">Untagged: 0</span>
+    </div>
+    <div class="save-status" id="saveStatus">Ready</div>
+  </div>
+
+  <main>
+    <section class="viewer-card">
+      <div class="stage" id="stage">
+        <div class="empty-state" id="emptyState">Select a video and click "Split into Frames" to begin.</div>
+        <img id="frameImg" alt="Video frame" style="display:none;" />
+        <div class="hud-left" id="hudLeft" style="display:none;">Frame 0 / 0 · 0.00s</div>
+        <div class="hud-right" id="hudRight" style="display:none;">UNTAGGED</div>
+      </div>
+
+      <div class="timeline-wrap">
+        <canvas id="timelineCanvas" class="timeline-canvas" width="1200" height="22"></canvas>
+        <div class="filmstrip" id="filmstrip"></div>
+      </div>
+    </section>
+
+    <aside class="controls-card">
+      <div>
+        <div class="section-title">Tag Current Frame</div>
+        <div class="tag-grid">
+          <button class="tag-btn jab" id="btnJab" onclick="applyTag('jab')">
+            <span>Jab</span><span class="kbd">J</span>
+          </button>
+          <button class="tag-btn cross" id="btnCross" onclick="applyTag('cross')">
+            <span>Cross</span><span class="kbd">C</span>
+          </button>
+          <button class="tag-btn none" id="btnNone" onclick="applyTag('none')">
+            <span>None</span><span class="kbd">N</span>
+          </button>
+          <button class="tag-btn clear" id="btnClear" onclick="applyTag(null)">
+            <span>Clear</span><span class="kbd">Del</span>
+          </button>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">Navigate</div>
+        <div class="nav-row">
+          <button onclick="step(-10)" title="Back 10 frames">-10</button>
+          <button onclick="step(-1)" title="Previous frame (Left Arrow)">Prev</button>
+          <button id="playBtn" onclick="togglePlay()" title="Play/Pause (Space)">Play</button>
+          <button onclick="step(1)" title="Next frame (Right Arrow)">Next</button>
+          <button onclick="step(10)" title="Forward 10 frames">+10</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">Workflow Options</div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="autoAdvance" checked />
+          <span>Auto-advance to next frame after tagging</span>
+        </label>
+        <div style="margin-top:8px; display:flex; align-items:center; gap:8px;">
+          <span style="font-size:12px; color:var(--muted);">Filter:</span>
+          <select id="filterSelect" style="flex:1; padding:5px 8px;">
+            <option value="all">All frames</option>
+            <option value="punches">Jabs + Crosses only</option>
+            <option value="untagged">Untagged only</option>
+            <option value="jab">Jab only</option>
+            <option value="cross">Cross only</option>
+            <option value="none">None / Guard only</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="range-box">
+        <div class="section-title" style="margin:0;">Range Tagging (Fast Multi-Frame)</div>
+        <div id="rangeStatus" style="color:var(--muted);">
+          Set a start frame, scrub to end frame, then apply a tag to the whole range.
+        </div>
+        <div class="range-actions">
+          <button onclick="setRangeStart()">Set Start ([)</button>
+          <button onclick="clearRangeStart()">Reset Start</button>
+          <button onclick="tagRange('jab')" style="color:var(--jab);">Range → Jab</button>
+          <button onclick="tagRange('cross')" style="color:var(--cross);">Range → Cross</button>
+          <button onclick="tagRange('none')" style="color:var(--none);">Range → None</button>
+          <button onclick="tagRange(null)" style="color:#fca5a5;">Range → Clear</button>
+        </div>
+      </div>
+
+      <div class="range-box" id="mlBox">
+        <div class="section-title" style="margin:0;">AI Auto-Tagger (MediaPipe)</div>
+        <div id="mlSummary" style="color:var(--muted); line-height:1.45;">Loading model status...</div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="color:var(--muted);">Threshold:</span>
+          <input type="range" id="mlThreshold" min="0.25" max="0.80" step="0.05" value="0.45" style="flex:1;" />
+          <span id="mlThresholdVal" style="font-variant-numeric:tabular-nums;">0.45</span>
+        </div>
+        <label class="checkbox-row" style="font-size:12px;">
+          <input type="checkbox" id="mlPeakOnly" checked />
+          <span>Peak-only (1 frame per punch)</span>
+        </label>
+        <div class="range-actions">
+          <button id="trainBtn" onclick="trainModel()">Train Model</button>
+          <button id="autoTagBtn" class="primary" onclick="autoTagVideo()">Auto-Tag Video</button>
+        </div>
+      </div>
+
+      <div class="shortcuts">
+        <strong>Shortcuts:</strong>
+        <code>J</code>/<code>1</code> Jab ·
+        <code>C</code>/<code>2</code> Cross ·
+        <code>N</code>/<code>3</code> None ·
+        <code>Backspace</code> Clear ·
+        <code>←</code>/<code>→</code> Step ·
+        <code>Space</code> Play ·
+        <code>[</code> Start range ·
+        <code>Ctrl+S</code> Save
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    const state = {
+      videos: [],
+      currentVideo: null,
+      frames: [],
+      labels: {},
+      fps: 15,
+      index: 0,
+      dirty: false,
+      playing: false,
+      playTimer: null,
+      rangeStart: null,
+      savePaths: null,
+    };
+
+    const el = {
+      uploadInput: document.getElementById('uploadInput'),
+      uploadBtn: document.getElementById('uploadBtn'),
+      videoSelect: document.getElementById('videoSelect'),
+      fpsSelect: document.getElementById('fpsSelect'),
+      splitBtn: document.getElementById('splitBtn'),
+      saveBtn: document.getElementById('saveBtn'),
+      exportLink: document.getElementById('exportLink'),
+      statTotal: document.getElementById('statTotal'),
+      statJab: document.getElementById('statJab'),
+      statCross: document.getElementById('statCross'),
+      statNone: document.getElementById('statNone'),
+      statUntagged: document.getElementById('statUntagged'),
+      saveStatus: document.getElementById('saveStatus'),
+      emptyState: document.getElementById('emptyState'),
+      frameImg: document.getElementById('frameImg'),
+      hudLeft: document.getElementById('hudLeft'),
+      hudRight: document.getElementById('hudRight'),
+      timelineCanvas: document.getElementById('timelineCanvas'),
+      filmstrip: document.getElementById('filmstrip'),
+      btnJab: document.getElementById('btnJab'),
+      btnCross: document.getElementById('btnCross'),
+      btnNone: document.getElementById('btnNone'),
+      playBtn: document.getElementById('playBtn'),
+      autoAdvance: document.getElementById('autoAdvance'),
+      filterSelect: document.getElementById('filterSelect'),
+      rangeStatus: document.getElementById('rangeStatus'),
+      mlSummary: document.getElementById('mlSummary'),
+      mlThreshold: document.getElementById('mlThreshold'),
+      mlThresholdVal: document.getElementById('mlThresholdVal'),
+      mlPeakOnly: document.getElementById('mlPeakOnly'),
+      trainBtn: document.getElementById('trainBtn'),
+      autoTagBtn: document.getElementById('autoTagBtn'),
+    };
+
+    async function api(url, options = {}) {
+      const res = await fetch(url, options);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(err.detail || 'Request failed');
+      }
+      return res.json();
+    }
+
+    async function init() {
+      const data = await api('/api/videos');
+      state.videos = data.videos || [];
+      el.videoSelect.innerHTML = '';
+      for (const v of state.videos) {
+        const opt = document.createElement('option');
+        opt.value = v.name;
+        opt.textContent = v.split
+          ? `${v.name} (${v.frame_count} frames @ ${v.fps || '?'}fps)`
+          : `${v.name} (not split)`;
+        el.videoSelect.appendChild(opt);
+      }
+
+      const preferred = state.videos.find(v => v.name === 'training_6_1.mp4') || state.videos[0];
+      if (preferred) {
+        el.videoSelect.value = preferred.name;
+        await loadVideo(preferred.name);
+      }
+      await refreshMlStatus();
+    }
+
+    async function loadVideo(videoName) {
+      stopPlay();
+      state.currentVideo = videoName;
+      state.rangeStart = null;
+      updateRangeUI();
+      el.exportLink.href = `/api/videos/${encodeURIComponent(videoName)}/export.csv`;
+
+      const data = await api(`/api/videos/${encodeURIComponent(videoName)}/frames`);
+      state.frames = data.frames || [];
+      state.labels = data.labels || {};
+      state.fps = Number(data.meta?.fps || 15);
+      if ([10, 15, 30].includes(state.fps)) {
+        el.fpsSelect.value = String(state.fps);
+      }
+      state.index = 0;
+      setDirty(false, state.frames.length ? 'Loaded saved labels' : 'Not split yet');
+      render();
+    }
+
+    function setDirty(isDirty, message) {
+      state.dirty = isDirty;
+      el.saveBtn.classList.toggle('dirty', isDirty);
+      el.saveStatus.className = 'save-status ' + (isDirty ? 'dirty' : 'saved');
+      el.saveStatus.textContent = message || (isDirty ? 'Unsaved changes (press Save or Ctrl+S)' : 'Saved');
+    }
+
+    async function splitCurrentVideo() {
+      if (!state.currentVideo) return;
+      const fps = Number(el.fpsSelect.value);
+      if (state.frames.length > 0 && !confirm(`Re-split ${state.currentVideo} at ${fps} fps? Existing frame files will be replaced.`)) {
+        return;
+      }
+      el.splitBtn.disabled = true;
+      el.splitBtn.textContent = 'Splitting...';
+      el.saveStatus.className = 'save-status';
+      el.saveStatus.textContent = `Extracting frames at ${fps} fps...`;
+      try {
+        await api(`/api/videos/${encodeURIComponent(state.currentVideo)}/split`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fps }),
+        });
+        await initVideoOptionRefresh();
+        await loadVideo(state.currentVideo);
+        el.saveStatus.textContent = `Split complete at ${fps} fps`;
+      } catch (err) {
+        alert('Split failed: ' + err.message);
+      } finally {
+        el.splitBtn.disabled = false;
+        el.splitBtn.textContent = 'Split into Frames';
+      }
+    }
+
+    async function initVideoOptionRefresh() {
+      const data = await api('/api/videos');
+      state.videos = data.videos || [];
+      const current = state.currentVideo;
+      el.videoSelect.innerHTML = '';
+      for (const v of state.videos) {
+        const opt = document.createElement('option');
+        opt.value = v.name;
+        opt.textContent = v.split
+          ? `${v.name} (${v.frame_count} frames @ ${v.fps || '?'}fps)`
+          : `${v.name} (not split)`;
+        el.videoSelect.appendChild(opt);
+      }
+      if (current) el.videoSelect.value = current;
+    }
+
+    async function saveLabels() {
+      if (!state.currentVideo || !state.frames.length) return;
+      el.saveBtn.disabled = true;
+      try {
+        const res = await api(`/api/videos/${encodeURIComponent(state.currentVideo)}/labels`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ labels: state.labels }),
+        });
+        setDirty(false, `Saved JSON + CSV (${new Date().toLocaleTimeString()})`);
+        state.savePaths = { json: res.saved_json, csv: res.saved_csv };
+        await refreshMlStatus();
+      } catch (err) {
+        alert('Save failed: ' + err.message);
+      } finally {
+        el.saveBtn.disabled = false;
+      }
+    }
+
+    function currentFrame() {
+      return state.frames[state.index] || null;
+    }
+
+    function applyTag(tag) {
+      const frame = currentFrame();
+      if (!frame) return;
+      if (tag === null) {
+        delete state.labels[frame.filename];
+      } else {
+        state.labels[frame.filename] = tag;
+      }
+      setDirty(true);
+      if (el.autoAdvance.checked && tag !== null) {
+        step(1);
+      } else {
+        render();
+      }
+    }
+
+    function matchesFilter(frame) {
+      const f = el.filterSelect.value;
+      const lbl = state.labels[frame.filename] || null;
+      if (f === 'all') return true;
+      if (f === 'punches') return lbl === 'jab' || lbl === 'cross';
+      if (f === 'untagged') return lbl === null;
+      return lbl === f;
+    }
+
+    function step(delta) {
+      if (!state.frames.length) return;
+      const filter = el.filterSelect.value;
+      if (filter === 'all') {
+        state.index = Math.max(0, Math.min(state.frames.length - 1, state.index + delta));
+      } else {
+        const dir = delta >= 0 ? 1 : -1;
+        let remaining = Math.abs(delta);
+        let probe = state.index;
+        while (remaining > 0) {
+          let next = probe + dir;
+          while (next >= 0 && next < state.frames.length && !matchesFilter(state.frames[next])) {
+            next += dir;
+          }
+          if (next < 0 || next >= state.frames.length) break;
+          probe = next;
+          remaining--;
+        }
+        state.index = probe;
+      }
+      render();
+    }
+
+    function jumpTo(idx) {
+      if (!state.frames.length) return;
+      state.index = Math.max(0, Math.min(state.frames.length - 1, idx));
+      render();
+    }
+
+    function setRangeStart() {
+      if (!state.frames.length) return;
+      state.rangeStart = state.index;
+      updateRangeUI();
+    }
+
+    function clearRangeStart() {
+      state.rangeStart = null;
+      updateRangeUI();
+    }
+
+    function updateRangeUI() {
+      if (state.rangeStart === null) {
+        el.rangeStatus.textContent = 'Set a start frame, scrub to end frame, then apply a tag to the whole range.';
+        el.rangeStatus.style.color = 'var(--muted)';
+      } else {
+        const lo = Math.min(state.rangeStart, state.index) + 1;
+        const hi = Math.max(state.rangeStart, state.index) + 1;
+        el.rangeStatus.textContent = `Range active: Frames ${lo} → ${hi} (${hi - lo + 1} frames)`;
+        el.rangeStatus.style.color = '#fbbf24';
+      }
+    }
+
+    function tagRange(tag) {
+      if (!state.frames.length) return;
+      if (state.rangeStart === null) {
+        alert('Click "Set Start ([)" on the starting frame first.');
+        return;
+      }
+      const lo = Math.min(state.rangeStart, state.index);
+      const hi = Math.max(state.rangeStart, state.index);
+      for (let i = lo; i <= hi; i++) {
+        const fname = state.frames[i].filename;
+        if (tag === null) delete state.labels[fname];
+        else state.labels[fname] = tag;
+      }
+      state.rangeStart = null;
+      setDirty(true, `Tagged frames ${lo + 1}–${hi + 1} as ${tag || 'untagged'} (unsaved)`);
+      updateRangeUI();
+      render();
+    }
+
+    function togglePlay() {
+      if (state.playing) stopPlay();
+      else startPlay();
+    }
+
+    function startPlay() {
+      if (!state.frames.length) return;
+      state.playing = true;
+      el.playBtn.textContent = 'Pause';
+      const intervalMs = Math.max(25, Math.round(1000 / Math.min(state.fps, 20)));
+      state.playTimer = setInterval(() => {
+        if (state.index >= state.frames.length - 1) {
+          stopPlay();
+          return;
+        }
+        state.index += 1;
+        render();
+      }, intervalMs);
+    }
+
+    function stopPlay() {
+      state.playing = false;
+      el.playBtn.textContent = 'Play';
+      if (state.playTimer) {
+        clearInterval(state.playTimer);
+        state.playTimer = null;
+      }
+    }
+
+    function preloadNeighbors() {
+      for (let d = -3; d <= 5; d++) {
+        const f = state.frames[state.index + d];
+        if (f) {
+          const img = new Image();
+          img.src = f.url;
+        }
+      }
+    }
+
+    function renderStats() {
+      let jab = 0, cross = 0, none = 0;
+      for (const f of state.frames) {
+        const lbl = state.labels[f.filename];
+        if (lbl === 'jab') jab++;
+        else if (lbl === 'cross') cross++;
+        else if (lbl === 'none') none++;
+      }
+      const total = state.frames.length;
+      el.statTotal.textContent = `Frames: ${total}`;
+      el.statJab.textContent = `Jab: ${jab}`;
+      el.statCross.textContent = `Cross: ${cross}`;
+      el.statNone.textContent = `None: ${none}`;
+      el.statUntagged.textContent = `Untagged: ${total - jab - cross - none}`;
+    }
+
+    function renderTimeline() {
+      const canvas = el.timelineCanvas;
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.fillStyle = '#0f141e';
+      ctx.fillRect(0, 0, w, h);
+
+      const n = state.frames.length;
+      if (!n) return;
+
+      const colors = {
+        jab: '#22d3ee',
+        cross: '#f97316',
+        none: '#64748b',
+      };
+
+      for (let i = 0; i < n; i++) {
+        const lbl = state.labels[state.frames[i].filename];
+        if (!lbl) continue;
+        const x0 = Math.floor((i / n) * w);
+        const x1 = Math.max(x0 + 1, Math.ceil(((i + 1) / n) * w));
+        ctx.fillStyle = colors[lbl];
+        ctx.fillRect(x0, 2, x1 - x0, h - 4);
+      }
+
+      // Range highlight
+      if (state.rangeStart !== null) {
+        const lo = Math.min(state.rangeStart, state.index);
+        const hi = Math.max(state.rangeStart, state.index);
+        const rx0 = (lo / n) * w;
+        const rx1 = ((hi + 1) / n) * w;
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.28)';
+        ctx.fillRect(rx0, 0, Math.max(2, rx1 - rx0), h);
+      }
+
+      // Playhead
+      const px = Math.floor(((state.index + 0.5) / n) * w);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.max(0, px - 1), 0, 3, h);
+    }
+
+    function renderFilmstrip() {
+      el.filmstrip.innerHTML = '';
+      if (!state.frames.length) return;
+      const half = 4;
+      let start = Math.max(0, state.index - half);
+      let end = Math.min(state.frames.length - 1, start + 8);
+      start = Math.max(0, end - 8);
+
+      for (let i = start; i <= end; i++) {
+        const f = state.frames[i];
+        const lbl = state.labels[f.filename];
+        const div = document.createElement('div');
+        div.className = 'thumb' + (i === state.index ? ' active' : '') + (lbl ? ` tag-${lbl}` : '');
+        div.onclick = () => jumpTo(i);
+
+        const img = document.createElement('img');
+        img.src = f.url;
+        img.alt = f.filename;
+        div.appendChild(img);
+
+        const badge = document.createElement('div');
+        badge.className = 'thumb-badge';
+        badge.textContent = lbl ? `${i + 1} · ${lbl.toUpperCase()}` : `${i + 1}`;
+        div.appendChild(badge);
+        el.filmstrip.appendChild(div);
+      }
+    }
+
+    function render() {
+      renderStats();
+      updateRangeUI();
+      renderTimeline();
+      renderFilmstrip();
+
+      const frame = currentFrame();
+      if (!frame) {
+        el.emptyState.style.display = 'block';
+        el.frameImg.style.display = 'none';
+        el.hudLeft.style.display = 'none';
+        el.hudRight.style.display = 'none';
+        return;
+      }
+
+      el.emptyState.style.display = 'none';
+      el.frameImg.style.display = 'block';
+      el.hudLeft.style.display = 'block';
+      el.hudRight.style.display = 'block';
+
+      el.frameImg.src = frame.url;
+      el.hudLeft.textContent = `Frame ${state.index + 1} / ${state.frames.length} · ${frame.timestamp_sec.toFixed(2)}s (${state.fps} fps)`;
+
+      const lbl = state.labels[frame.filename] || null;
+      el.hudRight.textContent = lbl ? lbl.toUpperCase() : 'UNTAGGED';
+      el.hudRight.className = 'hud-right' + (lbl ? ` ${lbl}` : '');
+
+      el.btnJab.classList.toggle('selected', lbl === 'jab');
+      el.btnCross.classList.toggle('selected', lbl === 'cross');
+      el.btnNone.classList.toggle('selected', lbl === 'none');
+
+      preloadNeighbors();
+    }
+
+    async function uploadVideoFile(file) {
+      if (!file) return;
+      if (state.dirty && !confirm('You have unsaved changes. Upload and switch video anyway?')) {
+        return;
+      }
+      const fps = Number(el.fpsSelect.value);
+      el.uploadBtn.disabled = true;
+      el.uploadBtn.textContent = 'Uploading & Splitting...';
+      el.saveStatus.className = 'save-status';
+      el.saveStatus.textContent = `Uploading ${file.name} and splitting at ${fps} fps...`;
+      try {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('fps', String(fps));
+        fd.append('auto_split', 'true');
+        const res = await api('/api/videos/upload', { method: 'POST', body: fd });
+        await initVideoOptionRefresh();
+        el.videoSelect.value = res.video;
+        await loadVideo(res.video);
+        el.saveStatus.textContent = `Uploaded & split ${res.video} (${res.meta?.frame_count || 0} frames)`;
+      } catch (err) {
+        alert('Upload failed: ' + err.message);
+      } finally {
+        el.uploadBtn.disabled = false;
+        el.uploadBtn.textContent = 'Upload Video';
+        el.uploadInput.value = '';
+      }
+    }
+
+    async function refreshMlStatus() {
+      try {
+        const s = await api('/api/ml/status');
+        const vids = s.labeled_videos?.length || 0;
+        const c = s.total_counts || {};
+        let html = `Pool: <strong>${vids}</strong> video(s) · <span style="color:var(--jab)">${c.jab || 0} jabs</span> · <span style="color:var(--cross)">${c.cross || 0} crosses</span>`;
+        if (s.model_trained && s.model_meta) {
+          const cv = s.model_meta.cv;
+          const f1 = cv?.macro_f1 != null ? `CV F1: <strong>${cv.macro_f1}</strong> (Jab ${cv.per_class?.jab?.f1 ?? '-'} / Cross ${cv.per_class?.cross?.f1 ?? '-'})` : 'Model ready';
+          html += `<br>${f1} · Trained on ${s.model_meta.num_videos} video(s)`;
+          el.autoTagBtn.disabled = false;
+        } else {
+          html += `<br>No trained model yet — click Train Model.`;
+          el.autoTagBtn.disabled = true;
+        }
+        el.mlSummary.innerHTML = html;
+      } catch (err) {
+        el.mlSummary.textContent = 'ML status unavailable: ' + err.message;
+      }
+    }
+
+    async function trainModel() {
+      el.trainBtn.disabled = true;
+      el.autoTagBtn.disabled = true;
+      el.trainBtn.textContent = 'Training...';
+      el.saveStatus.className = 'save-status';
+      el.saveStatus.textContent = 'Extracting MediaPipe landmarks & training classifier...';
+      try {
+        const res = await api('/api/ml/train', { method: 'POST' });
+        await refreshMlStatus();
+        const macro = res.model_meta?.cv?.macro_f1;
+        setDirty(state.dirty, macro != null ? `Model trained (CV Macro F1: ${macro})` : 'Model trained');
+      } catch (err) {
+        alert('Training failed: ' + err.message);
+      } finally {
+        el.trainBtn.disabled = false;
+        el.trainBtn.textContent = 'Train Model';
+      }
+    }
+
+    async function autoTagVideo() {
+      if (!state.currentVideo || !state.frames.length) {
+        alert('Load and split a video first.');
+        return;
+      }
+      const existingPunches = Object.values(state.labels).filter(v => v === 'jab' || v === 'cross').length;
+      if (existingPunches > 0 && !confirm(`This video already has ${existingPunches} Jab/Cross tags. Replace them with model predictions for review?`)) {
+        return;
+      }
+      const threshold = Number(el.mlThreshold.value);
+      const peakOnly = Boolean(el.mlPeakOnly.checked);
+      el.autoTagBtn.disabled = true;
+      el.autoTagBtn.textContent = 'Auto-Tagging...';
+      el.saveStatus.className = 'save-status';
+      el.saveStatus.textContent = `Running MediaPipe + classifier on ${state.currentVideo}...`;
+      try {
+        const res = await api(`/api/ml/predict/${encodeURIComponent(state.currentVideo)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ threshold, peak_only: peakOnly }),
+        });
+        state.labels = res.labels || {};
+        const totalPunches = (res.counts.jab || 0) + (res.counts.cross || 0);
+        if (totalPunches > 0) {
+          setDirty(true, `Auto-tagged ${res.counts.jab} jabs, ${res.counts.cross} crosses — review & click Save`);
+          el.filterSelect.value = 'punches';
+          const firstPunch = state.frames.findIndex(matchesFilter);
+          state.index = firstPunch >= 0 ? firstPunch : 0;
+        } else {
+          setDirty(true, `0 punches >= ${threshold.toFixed(2)} — try lowering Threshold or Train Model`);
+          el.filterSelect.value = 'all';
+          state.index = 0;
+        }
+        render();
+      } catch (err) {
+        alert('Auto-tag failed: ' + err.message);
+      } finally {
+        el.autoTagBtn.disabled = false;
+        el.autoTagBtn.textContent = 'Auto-Tag Video';
+      }
+    }
+
+    // Event listeners
+    el.uploadBtn.addEventListener('click', () => el.uploadInput.click());
+    el.uploadInput.addEventListener('change', () => uploadVideoFile(el.uploadInput.files?.[0]));
+    el.mlThreshold.addEventListener('input', () => {
+      el.mlThresholdVal.textContent = Number(el.mlThreshold.value).toFixed(2);
+    });
+
+    el.videoSelect.addEventListener('change', async () => {
+      if (state.dirty && !confirm('You have unsaved changes. Switch video anyway?')) {
+        el.videoSelect.value = state.currentVideo;
+        return;
+      }
+      await loadVideo(el.videoSelect.value);
+    });
+
+    el.splitBtn.addEventListener('click', splitCurrentVideo);
+    el.saveBtn.addEventListener('click', saveLabels);
+
+    el.filterSelect.addEventListener('change', () => {
+      if (state.frames.length && !matchesFilter(currentFrame())) {
+        const idx = state.frames.findIndex(matchesFilter);
+        if (idx >= 0) state.index = idx;
+      }
+      render();
+    });
+
+    // Timeline click/drag scrub
+    let scrubbing = false;
+    function scrubFromMouse(e) {
+      if (!state.frames.length) return;
+      const rect = el.timelineCanvas.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(0.9999, (e.clientX - rect.left) / rect.width));
+      jumpTo(Math.floor(ratio * state.frames.length));
+    }
+    el.timelineCanvas.addEventListener('mousedown', (e) => { scrubbing = true; scrubFromMouse(e); });
+    window.addEventListener('mousemove', (e) => { if (scrubbing) scrubFromMouse(e); });
+    window.addEventListener('mouseup', () => { scrubbing = false; });
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (e) => {
+      if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        saveLabels();
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'j' || key === '1') { e.preventDefault(); applyTag('jab'); }
+      else if (key === 'c' || key === '2') { e.preventDefault(); applyTag('cross'); }
+      else if (key === 'n' || key === '3') { e.preventDefault(); applyTag('none'); }
+      else if (key === 'backspace' || key === 'delete' || key === '0') { e.preventDefault(); applyTag(null); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); step(e.shiftKey ? 10 : 1); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); step(e.shiftKey ? -10 : -1); }
+      else if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+      else if (e.key === '[') { e.preventDefault(); setRangeStart(); }
+    });
+
+    init();
+  </script>
+</body>
+</html>
