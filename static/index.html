@@ -6,17 +6,18 @@
   <meta name="theme-color" content="#000000">
   <meta name="apple-mobile-web-app-title" content="TopTigerAI">
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/boxing.css">
+  <link rel="stylesheet" href="/static/boxing.css?v=back-chevron">
   <title>TopTigerAI</title>
-  <script type="module" src="/static/boxing.js"></script>
+  <script type="module" src="/static/boxing.js?v=two-daily-quests"></script>
 </head>
 <body>
   <main class="station">
     <section class="welcome screen" id="welcome" aria-labelledby="welcome-title">
       <div class="wordmark">
-        <p class="eyebrow">Boxing video review</p>
+        <p class="eyebrow">TopTigerAI</p>
         <h1 id="welcome-title" tabindex="-1"><img src="/static/top-tiger-logo.png" width="300" height="198" alt="Top Tiger Team Boxing"></h1>
-        <p>Get a filming suggestion from a short solo boxing clip.</p>
+        <p class="welcome-headline">Find your footing.</p>
+        <p>Choose your tiger, find your training program, and plan your first class.</p>
       </div>
       <div class="welcome-actions">
         <button class="primary" type="button" data-next="signup">Create an account <span aria-hidden="true">→</span></button>
@@ -25,7 +26,7 @@
     </section>
 
     <header id="boxing-header" class="topbar" hidden>
-      <button id="back" class="small-button" type="button" aria-label="Go back">←</button>
+      <button id="back" type="button" aria-label="Back"><span aria-hidden="true"></span></button>
       <div class="topbar-brand">
         <img src="/static/top-tiger-logo.png" width="60" height="40" alt="Top Tiger Team Boxing">
         <p id="step-label"></p>
@@ -185,27 +186,46 @@
     </section>
 
     <section class="screen" id="gym" aria-labelledby="gym-title" hidden>
-      <div class="heading">
-        <p class="eyebrow" id="gym-level"></p>
-        <h2 id="gym-title" tabindex="-1">Welcome back!</h2>
+      <div class="corner-hero">
+        <div class="heading">
+          <p class="eyebrow" id="gym-level"></p>
+          <h2 id="gym-title" tabindex="-1">Welcome back!</h2>
+        </div>
+        <div class="stage-slot"></div>
+        <section class="gym-progress" aria-label="Training progress">
+          <div class="section-line"><strong id="gym-total-xp">0 XP</strong><p id="gym-progress-label"></p></div>
+          <progress id="gym-progress" aria-label="XP toward next level" max="75" value="0"></progress>
+        </section>
       </div>
-      <section class="panel week-panel" aria-label="This week">
-        <div class="week" id="gym-week"></div>
-        <div class="section-line"><strong>Due today</strong><span id="gym-today" class="muted"></span></div>
-        <button type="button" class="activity" data-next="round"><span><strong>Do a shadowboxing round</strong><small>Two minutes</small></span><span aria-hidden="true">→</span></button>
+      <section class="panel week-panel" aria-labelledby="quest-title">
+        <div class="section-line"><h3 id="quest-title">Today’s quests</h3><span id="gym-today" class="quest-status"></span></div>
+        <button type="button" class="activity quest-action" data-next="round" data-quest="shadowboxing"><span><strong>Shadowboxing</strong><small id="quest-shadowboxing-detail"></small></span><span aria-hidden="true">→</span></button>
+        <button type="button" class="activity quest-action" data-next="round" data-quest="level"><span><strong id="quest-level-title">Level drill</strong><small id="quest-level-detail"></small></span><span aria-hidden="true">→</span></button>
+        <p id="quest-countdown" class="muted" hidden></p>
+        <div class="week" id="gym-week" aria-label="This week’s training"></div>
+      </section>
+      <section class="panel next-class" aria-label="Next class">
+        <details class="class-picker">
+          <summary class="activity"><strong>Schedule next class</strong><span aria-hidden="true">⌄</span></summary>
+          <form id="class-form" class="profile-form">
+            <fieldset class="profile-choices" aria-describedby="class-note">
+              <legend>Top Tiger group boxing</legend>
+              <div id="class-options"></div>
+            </fieldset>
+            <p id="class-note" class="muted">Times are Eastern. Saving a choice plans your visit. A spot is subject to gym availability.</p>
+            <button type="submit" class="primary">Save class choice</button>
+          </form>
+        </details>
+        <p id="class-selection" hidden></p>
+        <p id="class-confirmation" role="status"></p>
       </section>
       <section class="panel starting-plan" aria-labelledby="plan-title">
-        <p class="eyebrow">Recommended starting plan</p>
+        <p class="eyebrow">Your program</p>
         <h3 id="plan-title"></h3>
+        <p id="plan-description" class="program-description"></p>
         <p id="plan-start" class="muted"></p>
         <p id="plan-boxing-track" class="muted" hidden></p>
         <ul id="plan-focus"></ul>
-      </section>
-      <h3>Your fighter</h3>
-      <div class="stage-slot"></div>
-      <section class="panel gym-progress" aria-label="Training progress">
-        <p id="gym-progress-label"></p>
-        <progress id="gym-progress" aria-label="Rounds toward next level" max="3" value="0"></progress>
       </section>
       <details class="panel coach-panel">
         <summary><strong>Talk to a coach</strong></summary>
@@ -223,12 +243,25 @@
       <div class="heading">
         <p class="eyebrow">Training</p>
         <h2 id="round-title" tabindex="-1">Shadowboxing round</h2>
-        <p class="muted">Finish a two-minute round to earn progress toward your next level.</p>
+        <p id="round-reward" class="muted"></p>
+        <p id="round-quest-prompt"></p>
       </div>
-      <div class="panel round-panel">
-        <p id="round-clock" role="timer" aria-label="Time remaining">2:00</p>
-        <p id="round-status" role="status"></p>
-        <button type="button" class="primary" id="round-toggle">Start round</button>
+      <div class="round-panel">
+        <video id="round-camera" autoplay muted playsinline aria-hidden="true" hidden></video>
+        <div class="round-hud">
+          <p id="round-clock" role="timer" aria-label="Time remaining">2:00</p>
+          <button type="button" id="round-camera-toggle">Enable camera</button>
+        </div>
+        <div class="round-counts" aria-label="Estimated arm throws">
+          <p>Estimated throws <strong id="round-total">—</strong></p>
+          <dl><div><dt>Left</dt><dd id="round-left">—</dd></div>
+            <div><dt>Right</dt><dd id="round-right">—</dd></div></dl>
+        </div>
+        <div class="round-controls">
+          <p id="round-pose-status" role="status">Enable the camera for live counting.</p>
+          <p id="round-status" role="status"></p>
+          <button type="button" id="round-toggle">Start round</button>
+        </div>
       </div>
     </section>
 
@@ -245,6 +278,7 @@
         <button class="secondary" type="button" id="record-video">Record</button>
         <button class="primary" type="button" id="choose-video">Upload a video</button>
       </div>
+      <a href="/static/pose-check.html" class="secondary">Check throw-count accuracy locally</a>
       <button class="secondary" id="new-review" type="button" hidden>Start another review</button>
       <div id="review-push-controls" hidden>
         <button class="secondary review-push-button" id="review-push-button" type="button">Notify me when reviews finish</button>
@@ -337,16 +371,35 @@
     </section>
 
     <section class="screen" id="in-person" aria-labelledby="in-person-title" hidden>
-      <div class="heading"><p class="eyebrow">Top Tiger Team Boxing</p><h2 id="in-person-title" tabindex="-1">In person</h2></div>
+      <div class="heading"><p class="eyebrow">Top Tiger Team Boxing</p><h2 id="in-person-title" tabindex="-1">Gym floor</h2></div>
       <section class="panel check-in-panel">
-        <p class="eyebrow" id="check-in-status" role="status">Checked out</p>
-        <h3>Gym check-in</h3>
-        <p class="muted">Check-in is local in this preview. Live member presence is unavailable.</p>
-        <button type="button" class="primary" id="check-in">Check in</button>
+        <p class="muted">Check in to share your tiger profile and bout record with signed-in members for up to two hours.</p>
+        <button type="button" class="primary" id="check-in" disabled>Check in <span aria-hidden="true">→</span></button>
+        <p id="check-in-status" class="form-status" role="status"></p>
       </section>
-      <h3>Tigers in the gym</h3>
-      <p id="roster-empty" class="panel muted">Check in to see your tiger on the roster.</p>
-      <ul id="gym-roster" class="meal-list" hidden></ul>
+      <section class="panel gym-floor-panel" aria-labelledby="gym-floor-title">
+        <div class="section-line"><h3 id="gym-floor-title">On the floor</h3><span id="gym-live-count" class="eyebrow"></span></div>
+        <div class="gym-floor">
+          <div class="pixel-ring" aria-hidden="true"><span></span></div>
+          <p id="roster-empty" class="muted">Loading gym floor…</p>
+          <ul id="gym-roster" aria-label="Checked-in tigers"></ul>
+        </div>
+        <p id="gym-map-help" class="muted" hidden>Tap a tiger to see their profile. Scroll the floor to see everyone.</p>
+        <div id="gym-tiger-profile" class="gym-tiger-profile" aria-live="polite" hidden></div>
+      </section>
+      <section class="panel review-history" aria-labelledby="gym-invite-title">
+        <h3 id="gym-invite-title">Sparring invitations</h3>
+        <ul id="gym-invites" class="meal-list"></ul>
+        <p id="gym-invite-status" role="status" class="form-status"></p>
+      </section>
+      <section class="panel review-history" id="gym-coach-dashboard" hidden>
+        <h3>Coach dashboard</h3>
+        <dl id="gym-registration-counts" class="review-stats"></dl>
+        <h4>Member registrations</h4>
+        <ul id="gym-registrations" class="meal-list"></ul>
+        <button id="gym-more-registrations" type="button" class="secondary" hidden>Load more members</button>
+        <p id="gym-registration-status" class="form-status" role="status"></p>
+      </section>
       <section class="panel review-history">
         <h3>Round leaderboard</h3>
         <p class="muted">Opt-in rounds with an estimated count and at least 2:50 of video.</p>

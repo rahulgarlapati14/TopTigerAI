@@ -293,3 +293,86 @@ def test_oversize_rejected():
     path='/api/sessions/'+session['session_id']+'/video'
     result=client.post(path,headers=auth(session),files={'video':('clip.mp4',b'\x00\x00\x00\x18ftypisom'+b'x'*(25*1024*1024),'video/mp4')})
     assert result.status_code == 413
+
+
+def test_gym_presence_and_coach_registration_privacy(monkeypatch):
+    from app import gym
+
+    headers = {'X-TopTiger-Request': '1'}
+    with TestClient(app, base_url='https://localhost') as member, TestClient(app, base_url='https://localhost') as coach:
+        for browser, name in [(member, 'map-member'), (coach, 'map-coach')]:
+            body = {'email': name + '@example.com', 'password': 'a long sample password',
+                    'first_name': 'Private', 'last_name': name}
+            assert browser.post('/api/auth/signup', json=body, headers=headers).status_code == 201
+        round_path = '/api/auth/gym/progress/rounds/00000000-0000-4000-8000-000000000003'
+        first_save = member.put(round_path, headers=headers)
+        assert first_save.status_code == 200 and first_save.json()['rounds'] == 1
+        assert len(first_save.json()['recent']) == 1
+        assert member.put(round_path, headers=headers).json() == first_save.json()
+        assert member.get('/api/auth/gym/progress').json() == first_save.json()
+        assert coach.get('/api/auth/gym/progress').json() == {'rounds': 0, 'recent': []}
+        assert first_save.json()['recent'][0]['quest'] == 'shadowboxing'
+        level_path = '/api/auth/gym/progress/rounds/00000000-0000-4000-8000-000000000004?quest=level'
+        level_save = member.put(level_path, headers=headers)
+        assert level_save.status_code == 200 and level_save.json()['rounds'] == 2
+        assert {entry['quest'] for entry in level_save.json()['recent']} == {'shadowboxing', 'level'}
+        profile = {'ring_name': 'Map Tiger', 'tiger_type': '', 'finish': 'copper',
+                   'experience': 'rookie', 'training_months': 2, 'goals': ['basics']}
+        assert coach.put('/api/auth/gym/presence', json={'level': 1}, headers=headers).status_code == 409
+        assert member.put('/api/auth/profile', json=profile, headers=headers).status_code == 200
+        assert member.get('/api/auth/gym/registrations').status_code == 403
+        assert member.put('/api/auth/gym/presence', json={'level': 3}).status_code == 403
+        assert member.put('/api/auth/gym/presence', json={'level': 3}, headers=headers).status_code == 204
+        tiger = next(row for row in coach.get('/api/auth/gym/presence').json()['tigers'] if row['name'] == 'Map Tiger')
+        assert tiger == {'id': tiger['id'], 'name': 'Map Tiger', 'level': 3, 'finish': 'copper',
+                         'experience': 'rookie', 'you': False}
+        with connection() as db:
+            db.execute("INSERT INTO coaches (member_id) SELECT id FROM members WHERE email='map-coach@example.com'")
+        results = coach.get('/api/auth/gym/registrations').json()
+        assert results['present'] >= 1
+        registration = next(row for row in results['members'] if row['email'] == 'map-member@example.com')
+        assert registration['level'] == 3 and registration['registered_at']
+        route = '/api/auth/gym/tigers/' + tiger['id']
+        assert member.get(route).json() == {
+            'bouts': 0, 'record': {'win': 0, 'loss': 0, 'draw': 0},
+        }
+        assert member.post(route + '/bouts', json={'outcome': 'win'}, headers=headers).status_code == 403
+        assert coach.post(route + '/bouts', json={'outcome': 'win'}, headers=headers).status_code == 204
+        assert member.get(route).json()['record']['win'] == 1
+        assert coach.post(route + '/invite', headers=headers).status_code == 409
+        assert coach.put('/api/auth/profile', json={**profile, 'ring_name': 'Map Coach'}, headers=headers).status_code == 200
+        assert coach.put('/api/auth/gym/presence', json={'level': 2}, headers=headers).status_code == 204
+        assert coach.post(route + '/invite', headers=headers).status_code == 204
+        assert coach.post(route + '/invite', headers=headers).status_code == 409
+        invite = member.get('/api/auth/gym/invites').json()[0]
+        assert invite['incoming'] and invite['name'] == 'Map Coach'
+        reply = '/api/auth/gym/invites/' + invite['id']
+        assert coach.put(reply, json={'status': 'accepted'}, headers=headers).status_code == 409
+        assert member.put(reply, json={'status': 'accepted'}, headers=headers).status_code == 204
+        assert coach.get('/api/auth/gym/invites').json()[0]['status'] == 'accepted'
+        assert coach.put(reply, json={'status': 'cancelled'}, headers=headers).status_code == 204
+        assert member.get('/api/auth/gym/invites').json()[0]['status'] == 'cancelled'
+        assert coach.post(route + '/invite', headers=headers).status_code == 204
+        resent = member.get('/api/auth/gym/invites').json()[0]
+        assert resent['status'] == 'pending' and resent['id'] != invite['id']
+        assert member.put(reply, json={'status': 'accepted'}, headers=headers).status_code == 409
+        other_tiger = next(row for row in member.get('/api/auth/gym/presence').json()['tigers'] if not row['you'])
+        assert member.post('/api/auth/gym/tigers/' + other_tiger['id'] + '/invite', headers=headers).status_code == 204
+        reverse = next(row for row in coach.get('/api/auth/gym/invites').json() if row['incoming'])
+        assert coach.put('/api/auth/gym/invites/' + reverse['id'], json={'status': 'declined'}, headers=headers).status_code == 204
+        for browser in (member, coach):
+            assert all(row['id'] != reverse['id'] for row in browser.get('/api/auth/gym/invites').json())
+        assert member.post('/api/auth/gym/tigers/' + other_tiger['id'] + '/invite', headers=headers).status_code == 204
+        resent = next(row for row in coach.get('/api/auth/gym/invites').json() if row['incoming'])
+        assert resent['status'] == 'pending' and resent['id'] != reverse['id']
+        resent_reply = '/api/auth/gym/invites/' + resent['id']
+        assert coach.put(resent_reply, json={'status': 'accepted'}, headers=headers).status_code == 204
+        assert coach.put(resent_reply, json={'status': 'cancelled'}, headers=headers).status_code == 204
+        assert next(row for row in member.get('/api/auth/gym/invites').json() if not row['incoming'])['status'] == 'cancelled'
+        assert member.delete('/api/auth/gym/presence', headers=headers).status_code == 204
+        assert all(row['id'] != tiger['id'] for row in coach.get('/api/auth/gym/presence').json()['tigers'])
+        assert member.put('/api/auth/gym/presence', json={'level': 2}, headers=headers).status_code == 204
+        import time
+        future = int(time.time()) + gym.VISIT_SECONDS + 1
+        monkeypatch.setattr(gym, 'time', type('Future', (), {'time': staticmethod(lambda: future)}))
+        assert all(row['name'] != 'Map Tiger' for row in coach.get('/api/auth/gym/presence').json()['tigers'])

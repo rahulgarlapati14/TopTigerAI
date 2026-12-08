@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 from .db import connection, columns, UPLOAD_DIR, IS_POSTGRES
-from . import member_auth, review_push
+from . import gym, member_auth, review_push
 from .telemetry import SESSION_COUNTS, JOBS_CLAIMED, JOBS_SUCCEEDED, JOBS_RETRIED, JOBS_FAILED, PROCESSING_SECONDS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,6 +35,7 @@ app = FastAPI(title='TopTigerAI', version='0.1.0')
 app.mount('/static', StaticFiles(directory=str(ROOT / 'static')), name='static')
 app.include_router(member_auth.router)
 app.include_router(review_push.router)
+app.include_router(gym.router)
 
 
 def utcnow():
@@ -49,6 +50,7 @@ def init_db():
         else:
             con.execute('BEGIN IMMEDIATE')
         member_auth.init_members(con)
+        gym.init_gym(con)
         review_push.init_push(con)
         con.execute('''CREATE TABLE IF NOT EXISTS sessions (
             id TEXT PRIMARY KEY,

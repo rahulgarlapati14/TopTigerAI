@@ -1,4 +1,6 @@
 import { createTiger } from './tiger.js';
+import { bindLiveRound } from './live-round.js';
+import { bindGymFloor } from './gym-floor.js?v=challenge-resend';
 import { loadGymReviews, loadPushSettings, refreshReviewHistory, restoreReview } from './station.js';
 
 const onboarding = ['welcome', 'about', 'measurements', 'goals', 'experience', 'fighter', 'identity'];
@@ -33,6 +35,12 @@ const programNames = {
   developing: 'Indochinese Tiger · Skill Builder',
   skilled: 'Amur Tiger · Performance Review',
 };
+const programDescriptions = {
+  beginner: 'Get comfortable with the basics of boxing at your own pace.',
+  rookie: 'Build confidence in stance, footwork, and the jab.',
+  developing: 'Make familiar boxing skills more consistent from round to round.',
+  skilled: 'Use round reviews to find one specific improvement at a time.',
+};
 const finishes = {
   amber: [1, 0.54, 0.18],
   ivory: [0.86, 0.86, 0.77],
@@ -47,13 +55,17 @@ let loading;
 let rounds = 0;
 const dailyRounds = new Map();
 const roundsPerLevel = 3;
-const roundLength = 120000;
+const xpPerRound = 25;
+let pendingRound;
+let roundQuest;
+let roundLength = 120000;
 let remaining = roundLength;
 let deadline;
 let clockInterval;
 const clock = document.querySelector('#round-clock');
 const roundStatus = document.querySelector('#round-status');
 const roundToggle = document.querySelector('#round-toggle');
+const liveRound = bindLiveRound(() => Boolean(deadline && Date.now() < deadline));
 
 function showScreen(id) {
   if (current === 'signup' && id !== 'signup') {
@@ -62,7 +74,10 @@ function showScreen(id) {
     signupPasswordConfirm.setCustomValidity('');
   }
   if (current === 'login' && id !== 'login') document.querySelector('#login-form').reset();
-  if (current === 'round' && deadline) pauseRound();
+  if (current === 'round' && id !== 'round') {
+    if (deadline) pauseRound();
+    liveRound.stop();
+  }
   current = id;
   if (id === 'about' || id === 'gym') {
     const destination = document.getElementById(id);
@@ -87,7 +102,7 @@ function showScreen(id) {
     step.classList.toggle('active', index < stepNumber);
   });
   const tabIndex = mainTabs.findIndex(tab => tab.dataset.next === (id === 'round' ? 'gym' : id));
-  gymNav.hidden = tabIndex < 0;
+  gymNav.hidden = tabIndex < 0 || id === 'round';
   if (tabIndex >= 0) gymNav.style.setProperty('--active-tab', tabIndex);
   document.querySelector('.station').classList.toggle('with-nav', !gymNav.hidden);
   for (const [index, tab] of mainTabs.entries()) {
@@ -122,9 +137,9 @@ function showScreen(id) {
     loadPushSettings();
   }
   if (id === 'in-person') {
-    updateRoster();
+    gymFloor.open(isCoach);
     loadGymReviews(isCoach);
-  }
+  } else gymFloor.close();
   window.scrollTo(0, 0);
   document.getElementById(id + '-title').focus({ preventScroll: true });
 }
@@ -136,14 +151,16 @@ function updateStartingPlan() {
   const weightGoal = goals.includes('weight');
   const boxingTrack = programNames[experience];
   document.querySelector('#plan-title').textContent = weightGoal ? 'Malayan Tiger · Boxing Conditioning' : boxingTrack;
+  document.querySelector('#plan-description').textContent = weightGoal
+    ? 'Build a consistent boxing and conditioning routine at your current level.'
+    : programDescriptions[experience];
   const firstStep = months === 0
     ? 'Start with a short introductory round.'
     : months < 6
       ? 'Start by repeating one familiar drill across a few sessions.'
       : 'Start by reviewing a recent round and choosing one thing to improve.';
-  document.querySelector('#plan-start').textContent = weightGoal
-    ? 'Build a consistent boxing and conditioning routine at your current level.'
-    : firstStep;
+  document.querySelector('#plan-start').hidden = weightGoal;
+  document.querySelector('#plan-start').textContent = firstStep;
   const companionTrack = document.querySelector('#plan-boxing-track');
   companionTrack.hidden = !weightGoal;
   companionTrack.textContent = weightGoal ? 'Boxing skills track · ' + boxingTrack + '. ' + firstStep : '';
@@ -164,8 +181,63 @@ function dayKey(date = new Date()) {
   return date.toDateString();
 }
 
-function renderWeek(container) {
-  const today = new Date();
+function levelDrill(date) {
+  const level = boxingLevel();
+  const drills = level === 1 ? [
+    ['Jab and reset', 'Throw one slow jab, then bring your hand back to guard.'],
+    ['Stance and step', 'Take one small step forward and back without crossing your feet.'],
+  ] : level <= 3 ? [
+    ['One-two and reset', 'Throw a jab–cross, then return both hands to guard.'],
+    ['Double jab', 'Throw two light jabs, then reset your stance.'],
+  ] : [
+    ['One-two and pivot', 'Throw a jab–cross, then pivot and reset your stance.'],
+    ['Change the rhythm', 'Alternate a slow jab–cross with a quick one.'],
+  ];
+  const [title, prompt] = drills[date.getDay() % drills.length];
+  return { title, prompt, seconds: level === 1 ? 30 : level <= 3 ? 45 : 60 };
+}
+
+function dailyQuest(date) {
+  const done = dailyRounds.get(dayKey(date)) ?? new Set();
+  const midnight = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
+  const minutesLeft = Math.ceil((midnight - date) / 60000);
+  const hours = Math.floor(minutesLeft / 60);
+  const minutes = minutesLeft % 60;
+  return {
+    done,
+    drill: levelDrill(date),
+    timeLeft: [hours && hours + 'h', minutes && minutes + 'm'].filter(Boolean).join(' '),
+  };
+}
+
+function renderQuest(date = new Date()) {
+  const { done, drill, timeLeft } = dailyQuest(date);
+  const complete = done.size === 2;
+  const status = document.querySelector('#gym-today');
+  status.textContent = complete ? 'Complete' : done.size + ' of 2 complete';
+  status.toggleAttribute('data-complete', complete);
+  document.querySelector('#quest-level-title').textContent = drill.title;
+  for (const [kind, duration] of [['shadowboxing', '2 min'], ['level', drill.seconds + ' sec']]) {
+    document.querySelector('#quest-' + kind + '-detail').textContent =
+      done.has(kind) ? 'Complete · Practice again' : duration + ' · +25 XP';
+  }
+  const countdown = document.querySelector('#quest-countdown');
+  countdown.hidden = !complete;
+  countdown.textContent = complete ? 'Next quest in ' + timeLeft : '';
+}
+
+let displayedQuestDay;
+setInterval(() => {
+  if (current !== 'gym') return;
+  const now = new Date();
+  renderQuest(now);
+  if (displayedQuestDay !== dayKey(now)) {
+    renderWeek(document.querySelector('#gym-week'), now);
+  }
+}, 15000);
+
+function renderWeek(container, today = new Date()) {
+  displayedQuestDay = dayKey(today);
   const monday = new Date(today);
   monday.setDate(today.getDate() - (today.getDay() + 6) % 7);
   container.replaceChildren();
@@ -178,6 +250,10 @@ function renderWeek(container) {
     number.textContent = date.getDate();
     cell.append(number);
     if (dayKey(date) === dayKey(today)) cell.setAttribute('aria-current', 'date');
+    if (dailyRounds.has(dayKey(date))) {
+      cell.dataset.trained = '';
+      cell.setAttribute('aria-label', date.toLocaleDateString() + ', training complete');
+    }
     container.append(cell);
   }
 }
@@ -187,12 +263,72 @@ function updateGym(name) {
   const completed = rounds % roundsPerLevel;
   document.querySelector('#gym-title').textContent = name ? 'Welcome back, ' + name + '!' : 'Welcome back!';
   document.querySelector('#gym-level').textContent = 'Level ' + level + (level === 1 ? ' · Rookie' : '');
-  document.querySelector('#gym-progress-label').textContent = completed + ' of ' + roundsPerLevel + ' rounds to level ' + (level + 1);
-  document.querySelector('#gym-progress').value = completed;
-  const today = dailyRounds.get(dayKey()) ?? 0;
-  document.querySelector('#gym-today').textContent = today + (today === 1 ? ' round done' : ' rounds done');
+  document.querySelector('#gym-total-xp').textContent = rounds * xpPerRound + ' XP';
+  document.querySelector('#gym-progress-label').textContent = (roundsPerLevel - completed) * xpPerRound + ' XP to level ' + (level + 1);
+  document.querySelector('#gym-progress').value = completed * xpPerRound;
+  renderQuest();
   renderWeek(document.querySelector('#gym-week'));
+  renderClassOptions();
 }
+
+const classForm = document.querySelector('#class-form');
+const classOptions = document.querySelector('#class-options');
+const classSelection = document.querySelector('#class-selection');
+const classConfirmation = document.querySelector('#class-confirmation');
+const classHours = [[17], [7, 18, 19], [18, 19], [7, 18, 19], [18, 19], [7, 18, 19], [17]];
+const gymClock = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric',
+  hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
+});
+const classDate = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric',
+  hour: 'numeric', minute: '2-digit',
+});
+let plannedClass;
+let classConfirmationTimer;
+
+function renderClassOptions() {
+  const now = Object.fromEntries(gymClock.formatToParts().map(part => [part.type, Number(part.value)]));
+  const gymNow = Date.UTC(now.year, now.month - 1, now.day, now.hour, now.minute);
+  const firstDay = Date.UTC(now.year, now.month - 1, now.day);
+  const checked = classOptions.querySelector('input:checked')?.value;
+  classOptions.replaceChildren();
+  let shown = 0;
+  for (let offset = 0; shown < 3; offset += 1) {
+    const day = firstDay + offset * 86400000;
+    for (const hour of classHours[new Date(day).getUTCDay()]) {
+      const slot = day + hour * 3600000;
+      if (slot <= gymNow) continue;
+      const label = document.createElement('label');
+      const radio = document.createElement('input');
+      radio.type = 'radio';
+      radio.name = 'class-slot';
+      radio.value = String(slot);
+      radio.required = true;
+      radio.checked = checked ? checked === radio.value : plannedClass === slot;
+      label.append(radio, classDate.format(slot));
+      classOptions.append(label);
+      shown += 1;
+      if (shown === 3) break;
+    }
+  }
+  if (plannedClass <= gymNow) plannedClass = undefined;
+  classSelection.hidden = !plannedClass;
+  classSelection.textContent = plannedClass ? classDate.format(plannedClass) + ' ET' : '';
+}
+
+classForm.addEventListener('submit', event => {
+  event.preventDefault();
+  plannedClass = Number(new FormData(classForm).get('class-slot'));
+  renderClassOptions();
+  if (!plannedClass) return;
+  const picker = classForm.closest('details');
+  picker.open = false;
+  picker.querySelector('summary').focus({ preventScroll: true });
+  clearTimeout(classConfirmationTimer);
+  classConfirmation.textContent = 'See you in the gym, Tiger!';
+  classConfirmationTimer = setTimeout(() => { classConfirmation.textContent = ''; }, 4000);
+});
 
 function updateClock() {
   if (deadline) remaining = Math.max(0, deadline - Date.now());
@@ -201,11 +337,9 @@ function updateClock() {
   if (remaining === 0 && deadline) {
     clearInterval(clockInterval);
     deadline = undefined;
-    rounds += 1;
-    const today = dayKey();
-    dailyRounds.set(today, (dailyRounds.get(today) ?? 0) + 1);
-    roundStatus.textContent = rounds % roundsPerLevel === 0 ? 'Round complete. Level up!' : 'Round complete. One round earned.';
-    roundToggle.textContent = 'Start another round';
+    pendingRound = crypto.randomUUID();
+    saveRoundProgress();
+    liveRound.stop('Round complete.');
   }
 }
 
@@ -214,16 +348,22 @@ function pauseRound() {
   if (!deadline) return;
   clearInterval(clockInterval);
   deadline = undefined;
+  liveRound.resetMotion();
   roundStatus.textContent = 'Round paused.';
   roundToggle.textContent = 'Resume round';
 }
 
 roundToggle.addEventListener('click', () => {
+  if (pendingRound) {
+    saveRoundProgress();
+    return;
+  }
   if (deadline) {
     pauseRound();
     return;
   }
   if (remaining === 0) remaining = roundLength;
+  if (remaining === roundLength) liveRound.reset();
   deadline = Date.now() + remaining;
   roundStatus.textContent = '';
   roundToggle.textContent = 'Pause round';
@@ -279,26 +419,7 @@ mealForm.addEventListener('submit', event => {
   updateFuel();
 });
 
-let checkedIn = false;
-const checkInButton = document.querySelector('#check-in');
-function updateRoster() {
-  const roster = document.querySelector('#gym-roster');
-  roster.replaceChildren();
-  if (checkedIn) {
-    const row = document.createElement('li');
-    const name = ringName.value.trim();
-    row.textContent = (name ? name + ' (you)' : 'Your tiger') + ' · Level ' + boxingLevel();
-    roster.append(row);
-  }
-  roster.hidden = !checkedIn;
-  document.querySelector('#roster-empty').hidden = checkedIn;
-  document.querySelector('#check-in-status').textContent = checkedIn ? 'Checked in' : 'Checked out';
-  checkInButton.textContent = checkedIn ? 'Check out' : 'Check in';
-}
-checkInButton.addEventListener('click', () => {
-  checkedIn = !checkedIn;
-  updateRoster();
-});
+const gymFloor = bindGymFloor(accountRequest, boxingLevel);
 
 function paintTiger() {
   if (!tiger || stage.hidden) return;
@@ -308,6 +429,21 @@ function paintTiger() {
 
 document.querySelectorAll('[data-next]').forEach(button => {
   button.addEventListener('click', () => {
+    const quest = button.dataset.quest;
+    if (quest && !pendingRound && (quest !== roundQuest || remaining === 0 || remaining === roundLength)) {
+      const drill = quest === 'level' ? levelDrill(new Date()) : {
+        title: 'Shadowboxing round', prompt: 'Move and throw light combinations at your own pace.', seconds: 120,
+      };
+      roundQuest = quest;
+      roundLength = drill.seconds * 1000;
+      remaining = roundLength;
+      document.querySelector('#round-title').textContent = drill.title;
+      document.querySelector('#round-quest-prompt').textContent = drill.prompt;
+      document.querySelector('#round-reward').textContent = drill.seconds + ' seconds · +25 XP';
+      roundStatus.textContent = '';
+      roundToggle.textContent = 'Start round';
+      updateClock();
+    }
     if (button.dataset.next !== current) showScreen(button.dataset.next);
   });
 });
@@ -355,6 +491,7 @@ async function submitAccountForm(form, action) {
 }
 
 function enterAccount(member) {
+  accountRequest('gym/progress').then(applyProgress).catch(() => {});
   savedProfile = member.profile;
   isCoach = member.coach === true;
   document.querySelector('#coach-tools').hidden = !isCoach;
@@ -377,6 +514,35 @@ function enterAccount(member) {
   }
   showScreen(new URLSearchParams(location.search).get('tab') === 'review' ? 'training' : 'gym');
   restoreReview();
+}
+
+function applyProgress(progress) {
+  if (progress.rounds < rounds) return;
+  rounds = progress.rounds;
+  dailyRounds.clear();
+  for (const entry of progress.recent) {
+    const day = dayKey(new Date(entry.completed_at * 1000));
+    if (!dailyRounds.has(day)) dailyRounds.set(day, new Set());
+    dailyRounds.get(day).add(entry.quest);
+  }
+  if (current === 'gym') updateGym(ringName.value.trim());
+}
+
+async function saveRoundProgress() {
+  roundToggle.disabled = true;
+  roundStatus.textContent = 'Saving your XP…';
+  const previousLevel = boxingLevel();
+  try {
+    applyProgress(await accountRequest('gym/progress/rounds/' + pendingRound + '?quest=' + roundQuest, 'PUT'));
+    pendingRound = undefined;
+    roundStatus.textContent = '+25 XP · ' + (boxingLevel() > previousLevel ? 'Level up!' : 'Round complete');
+    roundToggle.textContent = 'Start another round';
+  } catch {
+    roundStatus.textContent = 'Your round is complete. Retry to save your XP.';
+    roundToggle.textContent = 'Retry saving XP';
+  } finally {
+    roundToggle.disabled = false;
+  }
 }
 
 signup.addEventListener('input', () => {

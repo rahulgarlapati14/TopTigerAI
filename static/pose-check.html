@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Throw count check · TopTigerAI</title>
+  <link rel="stylesheet" href="/static/boxing.css">
+  <script type="module" src="/static/pose-check.js"></script>
+</head>
+<body>
+  <main class="station screen">
+    <header class="heading">
+      <a href="/" class="muted">← TopTigerAI</a>
+      <h1>Check throw count accuracy</h1>
+      <p class="muted">Choose a solo boxing clip up to 60 seconds. MediaPipe runs in this browser and your video stays on this device.</p>
+    </header>
+    <section class="panel screen" aria-labelledby="manual-title">
+      <div>
+        <label for="match-window">Allowed timing difference</label>
+        <select id="match-window" aria-describedby="match-window-note"><option value="0.15">±0.15 s</option><option value="0.3" selected>±0.30 s</option><option value="0.5">±0.50 s</option><option value="0.75">±0.75 s</option><option value="1">±1.00 s</option></select>
+        <p id="match-window-note" class="muted">If you mark a right-arm throw at 13.74 s and the app detects it at 14.20 s, they’re 0.46 s apart. A ±0.50 s setting pairs them. A ±0.30 s setting leaves them unmatched. This setting only changes the accuracy score.</p>
+      </div>
+      <label for="clip">Choose a video</label>
+      <input id="clip" type="file" accept="video/*">
+      <video id="clip-preview" controls playsinline preload="metadata" style="width:100%;max-height:50svh" hidden></video>
+      <p id="clip-status" role="status"></p>
+      <div id="detected-count" class="round-counts" hidden>
+        <p>Estimated throws <strong id="detected-total">—</strong></p>
+        <label for="prediction-detector">Detector</label>
+        <select id="prediction-detector"><option value="trained-v1">Trained detector v1</option><option value="extension-rule">Original counter</option></select>
+        <dl><div><dt>Left</dt><dd id="detected-left">—</dd></div><div><dt>Right</dt><dd id="detected-right">—</dd></div></dl>
+      </div>
+      <div id="marking" class="screen" hidden>
+        <h2 id="manual-title">Mark the throws you see</h2>
+        <p class="muted">Mark each punch once, as the glove finishes returning to guard. Choose its type and the boxer’s left or right arm. Review the whole clip before scoring.</p>
+        <div class="video-actions">
+          <button class="secondary" id="previous-sample" type="button">−0.05 s</button>
+          <button class="secondary" id="next-sample" type="button">+0.05 s</button>
+        </div>
+        <p class="muted">Video position <output id="sample-time" for="previous-sample next-sample">0.00 s</output>. Each step is one pose sample.</p>
+        <label for="punch-type">Punch type</label>
+        <select id="punch-type"><option value="unclassified">Unclassified</option><option value="jab">Jab</option><option value="cross">Cross</option><option value="hook">Hook</option><option value="uppercut">Uppercut</option></select>
+        <div class="video-actions">
+          <button class="secondary" id="mark-left" type="button">Mark left</button>
+          <button class="secondary" id="mark-right" type="button">Mark right</button>
+        </div>
+        <ol id="marks"></ol>
+        <label class="consent"><input id="reviewed" type="checkbox"> I reviewed the whole clip and marked every throw.</label>
+        <button class="secondary" id="run" type="button" hidden>Retry analysis</button>
+      </div>
+    </section>
+    <section id="results" class="panel screen" aria-labelledby="results-title" hidden>
+      <h2 id="results-title">Accuracy on this clip</h2>
+      <p id="score" role="status"></p>
+      <p id="coverage" class="muted"></p>
+      <p id="miss-coverage" class="muted"></p>
+      <ul id="events"></ul>
+      <section class="screen" aria-labelledby="compare-title">
+        <h3 id="compare-title">Compare pose models</h3>
+        <p class="muted">Both models use the same throw counter, manual marks, and allowed timing difference.</p>
+        <button class="secondary" id="compare-models" type="button">Run MediaPipe Full on this clip</button>
+        <p id="compare-status" role="status"></p>
+        <ul id="model-scores" hidden></ul>
+      </section>
+      <section class="screen" aria-labelledby="trained-title">
+        <h3 id="trained-title">Trained detector vs. original counter</h3>
+        <ul id="trained-scores" hidden></ul>
+      </section>
+      <button class="secondary" id="experiment" type="button">Try adjusted thresholds on this clip</button>
+      <p id="experiment-result" role="status"></p>
+      <label for="verdict">How did the counter do?</label>
+      <select id="verdict"><option value="">Choose a verdict</option><option value="accurate">Accurate</option><option value="needs-correction">Needs correction</option></select>
+      <label for="person">Person ID</label>
+      <input id="person" placeholder="Use the same ID for the same boxer">
+      <button class="primary" id="save" type="button">Save feedback on this device</button>
+      <p id="save-status" role="status"></p>
+    </section>
+    <section class="panel screen" aria-labelledby="history-title">
+      <h2 id="history-title">Saved feedback</h2>
+      <p id="history-status" role="status"></p>
+      <button class="secondary" id="export" type="button" disabled>Export feedback and keypoints</button>
+    </section>
+  </main>
+</body>
+</html>

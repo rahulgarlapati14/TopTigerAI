@@ -5,6 +5,7 @@ locally by the operator. No video frames or landmarks leave the machine.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from math import ceil, hypot, isfinite
 from pathlib import Path
@@ -19,6 +20,7 @@ class Point:
     x: float
     y: float
     visibility: float = 1.0
+    z: float = 0.0
 
 
 def extension_ratio(points: dict[int, Point], arm: str) -> float | None:
@@ -106,10 +108,13 @@ def summarize_round(samples, duration, dark_fraction):
 
 
 def analyze_video(path: Path, model_path: Path, lead_arm: str = 'left',
-                  max_seconds: int = MAX_VIDEO_SECONDS) -> dict:
-    """Decode a bounded clip and sample up to 10 frames/sec in VIDEO mode."""
+                  max_seconds: int = MAX_VIDEO_SECONDS, *, sample_hz: int = 10,
+                  on_pose: Callable[[float, dict[int, Point], float], None] | None = None) -> dict:
+    """Decode a bounded clip, optionally exporting sampled poses to a local caller."""
     if lead_arm not in ARM:
         raise ValueError('lead_arm must be left or right')
+    if sample_hz < 1:
+        raise ValueError('sample_hz must be positive')
     if not model_path.is_file():
         raise RuntimeError('Pose model asset missing; set TOPTIGER_POSE_MODEL to a local .task path')
     try:
@@ -144,7 +149,7 @@ def analyze_video(path: Path, model_path: Path, lead_arm: str = 'left',
     samples = {hand: [] for hand in ARM}
     dark_samples = 0
     count = 0
-    stride = max(1, ceil(fps / 10))
+    stride = max(1, ceil(fps / sample_hz))
     try:
         with vision.PoseLandmarker.create_from_options(options) as landmarker:
             while count < frames_total:
@@ -159,8 +164,10 @@ def analyze_video(path: Path, model_path: Path, lead_arm: str = 'left',
                     result = landmarker.detect_for_video(image, int(round(timestamp * 1000)))
                     points = {}
                     if len(result.pose_landmarks) == 1:
-                        points = {i: Point(p.x, p.y, p.visibility or 0.0)
+                        points = {i: Point(p.x, p.y, p.visibility or 0.0, p.z or 0.0)
                                   for i, p in enumerate(result.pose_landmarks[0])}
+                    if on_pose is not None:
+                        on_pose(timestamp, points, frame.shape[1] / frame.shape[0])
                     for hand in ARM:
                         samples[hand].append((timestamp, extension_ratio(points, hand)))
                 count += 1

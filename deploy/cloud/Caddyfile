@@ -1,5 +1,5 @@
 {$TOPTIGER_DOMAIN} {
-	@assets path /push-worker.js /static/station.js /static/manifest.webmanifest /static/boxing.css /static/boxing.js /static/tiger.js /static/tiger.glb /static/top-tiger-logo.png
+	@assets path /push-worker.js /static/station.js /static/manifest.webmanifest /static/boxing.css /static/boxing.js /static/gym-floor.js /static/tiger.js /static/tiger.glb /static/top-tiger-logo.png
 	handle @assets {
 		reverse_proxy api:8000 {
 			header_up -Authorization

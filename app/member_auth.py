@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import time
+from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4
 
@@ -13,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pathlib import Path
 from pydantic import BaseModel, Field, SecretStr
 
-from .db import connection
+from .db import columns, connection
 
 COOKIE = 'toptiger_member'
 SESSION_SECONDS = 8 * 60 * 60
@@ -28,6 +29,8 @@ def init_members(con):
         id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
         first_name TEXT NOT NULL, last_name TEXT NOT NULL, profile_json TEXT
     )''')
+    if 'registered_at' not in columns(con, 'members'):
+        con.execute('ALTER TABLE members ADD COLUMN registered_at TEXT')
     con.execute('''CREATE TABLE IF NOT EXISTS member_sessions (
         token_hash TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
         expires_at BIGINT NOT NULL
@@ -180,10 +183,11 @@ def signup(body: Signup, request: Request, response: Response):
     salt = secrets.token_bytes(16)
     encoded = salt.hex() + ':' + password_digest(password, salt)
     with connection() as con:
-        member = con.execute('''INSERT INTO members (id, email, password_hash, first_name, last_name)
-            VALUES (?,?,?,?,?) ON CONFLICT(email) DO NOTHING
+        member = con.execute('''INSERT INTO members (id, email, password_hash, first_name, last_name, registered_at)
+            VALUES (?,?,?,?,?,?) ON CONFLICT(email) DO NOTHING
             RETURNING id, email, first_name, last_name, profile_json''',
-                             (str(uuid4()), email, encoded, first_name, last_name)).fetchone()
+                             (str(uuid4()), email, encoded, first_name, last_name,
+                              datetime.now(timezone.utc).isoformat())).fetchone()
         if member is None:
             raise HTTPException(409, 'Couldn’t create an account with that email. Try signing in.')
         issue_session(con, request, response, member['id'])
