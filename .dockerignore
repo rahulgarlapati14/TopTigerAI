@@ -1,5 +1,9 @@
 .git
 .env
+.env.*
+**/.env
+**/.env.*
+**/*.dump
 .venv
 data
 models

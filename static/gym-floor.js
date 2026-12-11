@@ -22,7 +22,7 @@ const spriteFinishes = {
   copper: ['#bf6c42', '#ed9e66', '#743523'],
 };
 
-function drawTiger(finish) {
+export function drawTiger(finish) {
   const sprite = document.createElement('canvas');
   sprite.className = 'gym-tiger';
   sprite.width = sprite.height = 16;

@@ -1,0 +1,62 @@
+name: toptiger-release
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: toptiger
+      POSTGRES_DB: toptiger
+      POSTGRES_PASSWORD: ${TOPTIGER_DB_PASSWORD:?Set the database password}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U toptiger -d toptiger"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [database]
+  api:
+    image: ${TOPTIGER_IMAGE:?Set the reviewed application image digest}
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-access-log"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${TOPTIGER_DATABASE_URL:?Set the URL-encoded Postgres connection string}
+      TOPTIGER_DATA_DIR: /srv/data
+      TOPTIGER_PUBLIC_MVP: "1"
+      TOPTIGER_RELEASE_GYM: ${TOPTIGER_RELEASE_GYM:-0}
+      TOPTIGER_REQUEST_LOGS: "1"
+      TOPTIGER_SENTRY_DSN: ${TOPTIGER_SENTRY_DSN:-}
+      TOPTIGER_ENVIRONMENT: ${TOPTIGER_ENVIRONMENT:?Set staging or production}
+      TOPTIGER_RELEASE: ${TOPTIGER_RELEASE:?Set the build identifier}
+      TOPTIGER_PUBLIC_ORIGIN: https://${TOPTIGER_DOMAIN:?Set the public hostname}
+      TOPTIGER_SMTP_HOST: ${TOPTIGER_SMTP_HOST:-}
+      TOPTIGER_SMTP_PORT: ${TOPTIGER_SMTP_PORT:-465}
+      TOPTIGER_SMTP_USER: ${TOPTIGER_SMTP_USER:-}
+      TOPTIGER_SMTP_PASSWORD: ${TOPTIGER_SMTP_PASSWORD:-}
+      TOPTIGER_SMTP_FROM: ${TOPTIGER_SMTP_FROM:-}
+    volumes:
+      - member_data:/srv/data
+    networks: [edge, database]
+  edge:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      TOPTIGER_DOMAIN: ${TOPTIGER_DOMAIN:?Set the public hostname}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    networks: [edge]
+networks:
+  edge: {}
+  database:
+    internal: true
+volumes:
+  database:
+  member_data:
+  certificates:

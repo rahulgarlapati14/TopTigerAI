@@ -1,11 +1,12 @@
 import { createTiger } from './tiger.js';
 import { bindLiveRound } from './live-round.js';
-import { bindGymFloor } from './gym-floor.js?v=challenge-resend';
-import { loadGymReviews, loadPushSettings, refreshReviewHistory, restoreReview } from './station.js';
+import { bindGymFloor, drawTiger } from './gym-floor.js?v=profile-avatar';
+import { bindStore } from './store.js?v=passes';
+import { loadGymReviews, loadPushSettings, refreshReviewHistory, restoreReview } from './station.js?v=review-upload';
 
 const onboarding = ['welcome', 'about', 'measurements', 'goals', 'experience', 'fighter', 'identity'];
 const labels = ['About you', 'Weight and height', 'Boxing goals', 'Experience', 'Choose your tiger', 'Fighter card'];
-const otherScreens = { signup: 'New member sign-up', login: 'Member access', gym: 'Your corner', round: 'Training', training: 'Video review', calibrate: 'Fuel', 'in-person': 'Gym check-in', store: 'Top Tiger Team Boxing' };
+const memberScreens = ['gym', 'round', 'training', 'calibrate', 'in-person', 'store', 'profile', 'giveaways'];
 const mainTabs = [...document.querySelectorAll('#gym-nav button')];
 const gymNav = document.querySelector('#gym-nav');
 const stage = document.querySelector('#tiger-stage');
@@ -41,6 +42,31 @@ const programDescriptions = {
   developing: 'Make familiar boxing skills more consistent from round to round.',
   skilled: 'Use round reviews to find one specific improvement at a time.',
 };
+const programSessions = {
+  beginner: {
+    rounds: 'Do one easy two-minute round. Throw one light jab at a time. Bring your hand back to your cheek after each jab.',
+    progress: 'Try adding a second round when you can finish the first while staying balanced and bringing your hands back up.',
+  },
+  rookie: {
+    rounds: 'Do two two-minute rounds with one minute of rest. Practice the jab in round one. Add a small step after each jab in round two.',
+    progress: 'Add a jab–cross when you can jab and step without crossing your feet or losing your stance.',
+  },
+  developing: {
+    rounds: 'Do two two-minute rounds with one minute of rest. Practice the jab–cross in round one. In round two, take a small step to the side after each combination.',
+    progress: 'Try changing your pace when you can step out of the combination and return to guard consistently.',
+  },
+  skilled: {
+    rounds: 'Do three two-minute rounds with one minute of rest between rounds. Pick one focus, like returning to guard, and keep it through all three.',
+    progress: 'Review a clip or ask your coach about that one skill. Choose a new focus when you can hold it through the final round.',
+  },
+};
+const programDrills = {
+  beginner: ['Find your stance and throw single light jabs.', 'Step forward and back without crossing your feet.', 'Jab once, bring your hand to guard, then reset your stance.'],
+  rookie: ['Practice returning your jab to guard.', 'Take a small step after each jab.', 'Build a light jab–cross, then reset.'],
+  developing: ['Practice a relaxed jab–cross.', 'Step to the side after each combination.', 'Alternate slower combinations with brief bursts.'],
+  skilled: ['Pick one cue, such as returning to guard, and hold it through the round.', 'Practice changing pace without losing your stance.', 'Move to a new angle after each combination.'],
+  conditioning: ['Shadowbox at a pace where you can speak comfortably.', 'Alternate easy footwork with light combinations.', 'Keep your movement steady from the start to the end of the round.'],
+};
 const finishes = {
   amber: [1, 0.54, 0.18],
   ivory: [0.86, 0.86, 0.77],
@@ -48,11 +74,17 @@ const finishes = {
 };
 
 let current = 'welcome';
+let analysisEnabled = false;
+let accountEmailEnabled = false;
+let emailVerified = false;
+let profileReturn = 'gym';
+let giveawayReturn = 'profile';
 let finish = document.querySelector('input[name="finish"]:checked').value;
 let tigerType = '';
 let tiger;
 let loading;
 let rounds = 0;
+let recentRounds;
 const dailyRounds = new Map();
 const roundsPerLevel = 3;
 const xpPerRound = 25;
@@ -68,6 +100,7 @@ const roundToggle = document.querySelector('#round-toggle');
 const liveRound = bindLiveRound(() => Boolean(deadline && Date.now() < deadline));
 
 function showScreen(id) {
+  if (current === 'store' && id !== 'store') store.close();
   if (current === 'signup' && id !== 'signup') {
     signup.reset();
     signupEmailConfirm.setCustomValidity('');
@@ -79,8 +112,8 @@ function showScreen(id) {
     liveRound.stop();
   }
   current = id;
-  if (id === 'about' || id === 'gym') {
-    const destination = document.getElementById(id);
+  if (id === 'about' || id === 'profile') {
+    const destination = document.getElementById(id === 'profile' ? 'profile-account' : id);
     const deletion = document.querySelector('#delete-account-panel');
     if (deletion.parentElement !== destination) {
       deletion.open = false;
@@ -89,23 +122,25 @@ function showScreen(id) {
     }
   }
   const stepNumber = onboarding.indexOf(id);
-  for (const screen of [...onboarding, ...Object.keys(otherScreens)]) {
+  for (const screen of [...onboarding, 'signup', 'login', 'recovery', ...memberScreens]) {
     document.getElementById(screen).hidden = screen !== id;
   }
   document.querySelector('#boxing-header').hidden = id === 'welcome';
   document.querySelector('#back').disabled = id === 'about' && !savedProfile;
+  document.querySelector('#open-profile').hidden = !savedProfile || !memberScreens.includes(id) || ['profile', 'giveaways'].includes(id);
   document.querySelector('#step-label').textContent = stepNumber > 0
     ? stepNumber + ' of ' + labels.length + ' · ' + labels[stepNumber - 1]
-    : otherScreens[id] ?? '';
+    : '';
   document.querySelector('.steps').hidden = stepNumber < 1;
   document.querySelectorAll('.steps i').forEach((step, index) => {
     step.classList.toggle('active', index < stepNumber);
   });
-  const tabIndex = mainTabs.findIndex(tab => tab.dataset.next === (id === 'round' ? 'gym' : id));
+  const visibleTabs = mainTabs.filter(tab => !tab.hidden);
+  const tabIndex = visibleTabs.findIndex(tab => tab.dataset.next === (id === 'round' ? 'gym' : id));
   gymNav.hidden = tabIndex < 0 || id === 'round';
   if (tabIndex >= 0) gymNav.style.setProperty('--active-tab', tabIndex);
   document.querySelector('.station').classList.toggle('with-nav', !gymNav.hidden);
-  for (const [index, tab] of mainTabs.entries()) {
+  for (const [index, tab] of visibleTabs.entries()) {
     if (index === tabIndex) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
@@ -130,40 +165,68 @@ function showScreen(id) {
   if (id === 'gym') {
     updateGym(name);
     updateStartingPlan();
+    loadProgram();
+  }
+  if (id === 'profile') {
+    document.querySelector('#profile-name').textContent = savedProfile.ring_name;
+    updateProfilePhoto();
+    updateProfileProgress();
   }
   if (id === 'calibrate') updateFuel();
-  if (id === 'training') {
+  if (id === 'store') store.open();
+  if (id === 'giveaways') loadGiveawayEntries();
+  if (id === 'training' && analysisEnabled) {
     refreshReviewHistory();
     loadPushSettings();
   }
   if (id === 'in-person') {
     gymFloor.open(isCoach);
-    loadGymReviews(isCoach);
+    if (analysisEnabled) loadGymReviews(isCoach);
   } else gymFloor.close();
   window.scrollTo(0, 0);
   document.getElementById(id + '-title').focus({ preventScroll: true });
 }
 
 function updateStartingPlan() {
-  const experience = new FormData(experienceForm).get('experience');
+  const selectedExperience = new FormData(experienceForm).get('experience');
+  const assigned = programState?.current?.track ?? programState?.last_completed?.track;
+  const experience = Object.hasOwn(programSessions, assigned) ? assigned
+    : Object.hasOwn(programSessions, selectedExperience) ? selectedExperience : 'beginner';
   const months = Number(document.querySelector('#training-months').value);
   const goals = new FormData(goalsForm).getAll('goal');
-  const weightGoal = goals.includes('weight');
+  const weightGoal = assigned ? assigned === 'conditioning' : goals.includes('weight');
   const boxingTrack = programNames[experience];
   document.querySelector('#plan-title').textContent = weightGoal ? 'Malayan Tiger · Boxing Conditioning' : boxingTrack;
   document.querySelector('#plan-description').textContent = weightGoal
     ? 'Build a consistent boxing and conditioning routine at your current level.'
     : programDescriptions[experience];
   const firstStep = months === 0
-    ? 'Start with a short introductory round.'
+    ? 'Try today’s short drill at an easy pace. Take a moment to find your stance first.'
     : months < 6
-      ? 'Start by repeating one familiar drill across a few sessions.'
-      : 'Start by reviewing a recent round and choosing one thing to improve.';
-  document.querySelector('#plan-start').hidden = weightGoal;
+      ? 'Try today’s short drill, then use the same cue in your first full round.'
+      : 'Pick one thing to improve. Use today’s short drill to work on it before your full round.';
   document.querySelector('#plan-start').textContent = firstStep;
   const companionTrack = document.querySelector('#plan-boxing-track');
   companionTrack.hidden = !weightGoal;
-  companionTrack.textContent = weightGoal ? 'Boxing skills track · ' + boxingTrack + '. ' + firstStep : '';
+  companionTrack.textContent = weightGoal ? 'Boxing skills track · ' + boxingTrack : '';
+  const session = programSessions[experience];
+  const steps = [
+    'Warm up for two minutes with light steps and relaxed shoulder movement.',
+    weightGoal
+      ? 'Start with one easy two-minute round. Keep a pace where you can still speak comfortably. If you feel ready, rest for a minute and repeat.'
+      : session.rounds,
+    'Finish with a minute of easy movement. Pick one thing you want to repeat next time.',
+  ];
+  const sessionList = document.querySelector('#plan-session');
+  sessionList.replaceChildren(...steps.map(step => {
+    const item = document.createElement('li');
+    item.textContent = step;
+    return item;
+  }));
+  document.querySelector('#plan-progress').textContent = weightGoal
+    ? 'Repeat this session on your next visit. When it feels comfortable from start to finish, build toward the rounds in your boxing skills track.'
+    : session.progress;
+  document.querySelector('#plan-goals').hidden = goals.length === 0;
   const focus = document.querySelector('#plan-focus');
   focus.replaceChildren();
   for (const goal of goals) {
@@ -173,8 +236,106 @@ function updateStartingPlan() {
   }
 }
 
+let programState;
+let loadingProgram;
+const programStart = document.querySelector('#program-start');
+const programForm = document.querySelector('#program-session');
+const programStatus = document.querySelector('#program-status');
+
+function renderProgram() {
+  const session = programState.current;
+  const next = (programState.last_completed?.number ?? 0) + 1;
+  programStart.hidden = Boolean(session);
+  programStart.disabled = false;
+  programStart.textContent = next === 1 ? 'Start my program' : 'Start session ' + next;
+  programForm.hidden = !session;
+  if (!session) return;
+  const drills = programDrills[session.track];
+  const drill = drills[(session.lesson - 1) % drills.length];
+  const duration = { standard: 60, shorter: 30, challenge: 90 }[session.adjustment];
+  document.querySelector('#program-session-title').textContent = 'Session ' + session.number + ' · In progress';
+  document.querySelector('#program-session-drill').textContent = drill + ' Aim for ' + duration + ' seconds.';
+}
+
+function loadProgram() {
+  if (programState) return;
+  loadingProgram ??= accountRequest('gym/program').then(state => {
+    programState = state;
+    if (current === 'gym') updateStartingPlan();
+    renderProgram();
+  }).catch(() => {
+    programStatus.textContent = 'Couldn’t load your program. Open Corner again to retry.';
+  }).finally(() => { loadingProgram = undefined; });
+}
+
+async function saveProgram(path, button, data) {
+  button.disabled = true;
+  programStatus.textContent = 'Saving…';
+  try {
+    programState = await accountRequest(path, 'PUT', data);
+    renderProgram();
+    updateStartingPlan();
+    programStatus.textContent = data ? 'Session complete. Your next session is ready.' : 'Session saved. You can resume it anytime.';
+    return true;
+  } catch (error) {
+    programStatus.textContent = error.message;
+    if (error.status === 409) {
+      programState = undefined;
+      loadProgram();
+    }
+    return false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+programStart.addEventListener('click', () => {
+  if (!programState) return;
+  const next = (programState.last_completed?.number ?? 0) + 1;
+  saveProgram('gym/program/sessions/' + next, programStart);
+});
+programForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!programState?.current) return;
+  const path = 'gym/program/sessions/' + programState.current.number + '/complete';
+  const difficulty = document.querySelector('#program-difficulty').value;
+  if (await saveProgram(path, event.submitter, { difficulty })) programForm.reset();
+});
+
 function boxingLevel() {
   return Math.floor(rounds / roundsPerLevel) + 1;
+}
+
+function updateProfileProgress() {
+  if (!recentRounds) return;
+  document.querySelector('#profile-level').textContent = 'Level ' + boxingLevel();
+  const monday = new Date();
+  monday.setHours(0, 0, 0, 0);
+  monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
+  const trainingDays = [...dailyRounds.keys()].filter(day => new Date(day) >= monday).length;
+  document.querySelector('#profile-rounds').textContent = rounds;
+  document.querySelector('#profile-days').textContent = trainingDays;
+  document.querySelector('#profile-first-bell').textContent = rounds >= 1 ? 'Earned' : '0 of 1';
+  document.querySelector('#profile-ten-rounds').textContent = rounds >= 10 ? 'Earned' : rounds + ' of 10';
+  const empty = document.querySelector('#profile-recent-empty');
+  empty.hidden = recentRounds.length > 0;
+  empty.textContent = 'Your completed rounds from the last 7 days will appear here.';
+  const dates = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+  const more = document.querySelector('#profile-more-rounds');
+  const expanded = more.getAttribute('aria-expanded') === 'true';
+  more.hidden = recentRounds.length <= 5;
+  more.textContent = expanded ? 'Show fewer rounds' : 'Show more rounds';
+  const visibleRounds = expanded ? recentRounds : recentRounds.slice(0, 5);
+  const items = visibleRounds.map(({ quest, completed_at }) => {
+    const row = document.createElement('li');
+    const label = document.createElement('strong');
+    const detail = document.createElement('small');
+    label.textContent = quest === 'level' ? 'Level drill' : 'Shadowboxing';
+    detail.textContent = dates.format(completed_at * 1000) + ' · +' + xpPerRound + ' XP';
+    row.append(label, detail);
+    return row;
+  });
+  document.querySelector('#profile-recent').replaceChildren(...items);
 }
 
 function dayKey(date = new Date()) {
@@ -420,6 +581,7 @@ mealForm.addEventListener('submit', event => {
 });
 
 const gymFloor = bindGymFloor(accountRequest, boxingLevel);
+const store = bindStore(accountRequest);
 
 function paintTiger() {
   if (!tiger || stage.hidden) return;
@@ -429,6 +591,15 @@ function paintTiger() {
 
 document.querySelectorAll('[data-next]').forEach(button => {
   button.addEventListener('click', () => {
+    if (button.dataset.next === 'giveaways') giveawayReturn = current;
+    if (button.dataset.next === 'recovery') {
+      document.querySelector('#recovery-request').hidden = false;
+      document.querySelector('#recovery-reset').hidden = true;
+      document.querySelector('#verify-email').hidden = true;
+      document.querySelector('#recovery-sign-in').hidden = true;
+      document.querySelector('#recovery-title').textContent = 'Reset password';
+      document.querySelector('#recovery-status').textContent = '';
+    }
     const quest = button.dataset.quest;
     if (quest && !pendingRound && (quest !== roundQuest || remaining === 0 || remaining === roundLength)) {
       const drill = quest === 'level' ? levelDrill(new Date()) : {
@@ -448,9 +619,18 @@ document.querySelectorAll('[data-next]').forEach(button => {
   });
 });
 document.querySelector('#back').addEventListener('click', () => {
-  const previous = { about: 'gym', round: 'gym', training: 'gym', calibrate: 'gym', 'in-person': 'gym', store: 'gym', gym: 'identity', signup: 'welcome', login: 'welcome' };
+  const previous = { about: 'gym', round: 'gym', training: 'gym', calibrate: 'gym', 'in-person': 'gym', store: 'gym', gym: 'identity', profile: profileReturn, giveaways: giveawayReturn, signup: 'welcome', login: 'welcome', recovery: 'login' };
   if (current === 'about' && !savedProfile) return;
   showScreen(previous[current] ?? onboarding[onboarding.indexOf(current) - 1]);
+});
+document.querySelector('#open-profile').addEventListener('click', () => {
+  profileReturn = current;
+  showScreen('profile');
+});
+document.querySelector('#profile-more-rounds').addEventListener('click', event => {
+  const button = event.currentTarget;
+  button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
+  updateProfileProgress();
 });
 
 let savedProfile;
@@ -458,6 +638,97 @@ let isCoach = false;
 const loginForm = document.querySelector('#login-form');
 const ringForm = document.querySelector('#ring-form');
 const backButton = document.querySelector('#back');
+
+function updateProfilePhoto() {
+  const photo = savedProfile?.photo;
+  const headerPhoto = document.querySelector('#header-avatar-photo');
+  headerPhoto.hidden = !photo;
+  if (photo) headerPhoto.src = photo;
+  else headerPhoto.removeAttribute('src');
+  document.querySelector('#header-avatar-fallback').hidden = Boolean(photo);
+  document.querySelector('#remove-profile-photo').hidden = !photo;
+  const avatar = document.querySelector('#profile-avatar');
+  if (photo) {
+    const image = document.createElement('img');
+    image.alt = '';
+    image.src = photo;
+    avatar.replaceChildren(image);
+  } else if (savedProfile) {
+    avatar.replaceChildren(drawTiger(savedProfile.finish));
+  }
+}
+
+async function prepareProfilePhoto(file) {
+  if (file.size > 15 * 1024 * 1024) throw new Error('Choose a photo under 15 MB.');
+  const source = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = source;
+    await image.decode().catch(() => { throw new Error('Choose a JPEG or PNG selfie.'); });
+    const size = Math.min(image.naturalWidth, image.naturalHeight);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = Math.min(size, 256);
+    canvas.getContext('2d').drawImage(image, (image.naturalWidth - size) / 2, (image.naturalHeight - size) / 2,
+      size, size, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.82);
+  } finally {
+    URL.revokeObjectURL(source);
+  }
+}
+
+const photoForm = document.querySelector('#profile-photo-form');
+const photoInput = document.querySelector('#profile-photo');
+const savePhoto = photoForm.querySelector('button[type="submit"]');
+const removePhoto = document.querySelector('#remove-profile-photo');
+const photoStatus = document.querySelector('#profile-photo-status');
+const editPhoto = document.querySelector('#edit-profile-photo');
+const photoDetails = document.querySelector('#profile-photo-details');
+
+editPhoto.addEventListener('click', () => {
+  const open = photoDetails.hidden;
+  photoDetails.hidden = !open;
+  editPhoto.setAttribute('aria-expanded', String(open));
+  editPhoto.textContent = open ? 'Done' : 'Edit photo';
+});
+
+for (const picker of document.querySelectorAll('.photo-picker')) {
+  const input = picker.querySelector('input');
+  for (const button of picker.querySelectorAll('[data-photo-source]')) {
+    button.addEventListener('click', () => {
+      if (button.dataset.photoSource === 'camera') input.setAttribute('capture', 'user');
+      else input.removeAttribute('capture');
+      input.click();
+    });
+  }
+  input.addEventListener('change', () => {
+    picker.querySelector('.photo-selection').textContent = input.files[0]?.name ?? '';
+    if (input === photoInput) savePhoto.disabled = !input.files.length;
+  });
+}
+
+async function saveProfilePhoto(file) {
+  savePhoto.disabled = removePhoto.disabled = photoInput.disabled = true;
+  photoStatus.textContent = '';
+  try {
+    const photo = file ? await prepareProfilePhoto(file) : null;
+    savedProfile = await accountRequest('profile', 'PUT', { ...savedProfile, photo });
+    photoForm.reset();
+    photoForm.querySelector('.photo-selection').textContent = '';
+    updateProfilePhoto();
+    photoStatus.textContent = photo ? 'Profile photo saved.' : 'Profile photo removed.';
+  } catch (error) {
+    photoStatus.textContent = error.message;
+  } finally {
+    removePhoto.disabled = photoInput.disabled = false;
+    savePhoto.disabled = !photoInput.files.length;
+  }
+}
+
+photoForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (photoInput.files[0]) saveProfilePhoto(photoInput.files[0]);
+});
+removePhoto.addEventListener('click', () => saveProfilePhoto());
 
 async function accountRequest(path, method = 'GET', data) {
   const response = await fetch('/api/auth/' + path, {
@@ -472,6 +743,81 @@ async function accountRequest(path, method = 'GET', data) {
   }
   return result;
 }
+
+const giveawayForm = document.querySelector('#giveaway-form');
+const giveawayCode = document.querySelector('#giveaway-code');
+const giveawayPreview = document.querySelector('#giveaway-preview');
+const giveawayConsent = document.querySelector('#giveaway-consent');
+const giveawayStatus = document.querySelector('#giveaway-status');
+const giveawaySubmit = giveawayForm.querySelector('button[type="submit"]');
+
+function renderGiveawayEntries(entries) {
+  const list = document.querySelector('#giveaway-entries');
+  list.replaceChildren(...entries.map(entry => {
+    const row = document.createElement('li');
+    row.textContent = entry.title + ' · You’re entered';
+    return row;
+  }));
+  if (!entries.length) {
+    const row = document.createElement('li');
+    row.textContent = 'No entries yet.';
+    list.append(row);
+  }
+}
+
+async function loadGiveawayEntries() {
+  try {
+    const result = await accountRequest('giveaways');
+    renderGiveawayEntries(result.entries);
+  } catch {
+    giveawayStatus.textContent = 'Couldn’t load your entries. Try opening Giveaways again.';
+  }
+}
+
+function resetGiveawayPreview() {
+  giveawayPreview.hidden = true;
+  giveawayConsent.checked = false;
+  giveawayConsent.required = false;
+  giveawaySubmit.textContent = 'Check event code';
+}
+
+giveawayCode.addEventListener('input', () => {
+  resetGiveawayPreview();
+  giveawayStatus.textContent = '';
+});
+
+giveawayForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (giveawaySubmit.disabled) return;
+  const code = giveawayCode.value.trim();
+  const confirming = !giveawayPreview.hidden;
+  giveawaySubmit.disabled = giveawayCode.disabled = true;
+  giveawayStatus.textContent = '';
+  try {
+    if (confirming) {
+      const result = await accountRequest('giveaways/redeem', 'POST', { code, accept_rules: giveawayConsent.checked });
+      giveawayForm.reset();
+      resetGiveawayPreview();
+      renderGiveawayEntries(result.entries);
+      giveawayStatus.textContent = 'You’re entered!';
+      return;
+    }
+    const campaign = await accountRequest('giveaways/preview', 'POST', { code });
+    document.querySelector('#giveaway-name').textContent = campaign.title;
+    document.querySelector('#giveaway-prize').textContent = campaign.prize;
+    document.querySelector('#giveaway-deadline').textContent = 'Entries close ' +
+      new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(campaign.closes_at * 1000);
+    document.querySelector('#giveaway-rules').textContent = campaign.rules;
+    giveawayPreview.hidden = false;
+    giveawayConsent.required = true;
+    giveawaySubmit.textContent = 'Enter giveaway';
+    giveawayConsent.focus();
+  } catch (error) {
+    giveawayStatus.textContent = error.message;
+  } finally {
+    giveawaySubmit.disabled = giveawayCode.disabled = false;
+  }
+});
 
 async function submitAccountForm(form, action) {
   const button = form.querySelector('button[type=submit]');
@@ -491,10 +837,15 @@ async function submitAccountForm(form, action) {
 }
 
 function enterAccount(member) {
-  accountRequest('gym/progress').then(applyProgress).catch(() => {});
+  accountRequest('gym/progress').then(applyProgress).catch(() => {
+    document.querySelector('#profile-recent-empty').textContent = 'Couldn’t load training history.';
+  });
   savedProfile = member.profile;
+  emailVerified = member.email_verified === true;
+  document.querySelector('#resend-verification').hidden = !accountEmailEnabled || emailVerified;
+  updateProfilePhoto();
   isCoach = member.coach === true;
-  document.querySelector('#coach-tools').hidden = !isCoach;
+  document.querySelector('#coach-tools').hidden = !isCoach || !analysisEnabled;
   if (!savedProfile) {
     showScreen('about');
     backButton.disabled = true;
@@ -512,13 +863,15 @@ function enterAccount(member) {
   for (const input of goalsForm.querySelectorAll('input[name="goal"]')) {
     input.checked = profile.goals.includes(input.value);
   }
-  showScreen(new URLSearchParams(location.search).get('tab') === 'review' ? 'training' : 'gym');
-  restoreReview();
+  const tab = new URLSearchParams(location.search).get('tab');
+  showScreen(tab === 'review' ? 'training' : tab === 'profile' ? 'profile' : tab === 'store' ? 'store' : 'gym');
+  if (analysisEnabled) restoreReview();
 }
 
 function applyProgress(progress) {
   if (progress.rounds < rounds) return;
   rounds = progress.rounds;
+  recentRounds = [...progress.recent].sort((first, second) => second.completed_at - first.completed_at);
   dailyRounds.clear();
   for (const entry of progress.recent) {
     const day = dayKey(new Date(entry.completed_at * 1000));
@@ -526,6 +879,7 @@ function applyProgress(progress) {
     dailyRounds.get(day).add(entry.quest);
   }
   if (current === 'gym') updateGym(ringName.value.trim());
+  if (current === 'profile') updateProfileProgress();
 }
 
 async function saveRoundProgress() {
@@ -600,14 +954,26 @@ experienceForm.addEventListener('submit', event => {
 ringForm.addEventListener('submit', event => {
   event.preventDefault();
   submitAccountForm(ringForm, async () => {
+    const file = document.querySelector('#onboarding-photo').files[0];
+    let photo;
+    if (file) {
+      try {
+        photo = await prepareProfilePhoto(file);
+      } catch (error) {
+        ringForm.querySelector('.form-status').textContent = error.message;
+        return;
+      }
+    }
     savedProfile = await accountRequest('profile', 'PUT', {
       ring_name: ringName.value.trim(), tiger_type: tigerType, finish,
       goals: new FormData(goalsForm).getAll('goal'),
       experience: new FormData(experienceForm).get('experience'),
       training_months: Number(document.querySelector('#training-months').value),
+      photo,
     });
+    updateProfilePhoto();
     showScreen('gym');
-    restoreReview();
+    if (analysisEnabled) restoreReview();
   });
 });
 document.querySelectorAll('[data-logout]').forEach(button => {
@@ -635,6 +1001,136 @@ document.querySelector('.finishes').addEventListener('change', event => {
   paintTiger();
 });
 new ResizeObserver(paintTiger).observe(canvas);
+const localInput = document.querySelector('#local-video-input');
+const localPreview = document.querySelector('#local-video-preview');
+const localRecord = document.querySelector('#local-record');
+const localSave = document.querySelector('#local-video-save');
+const localDiscard = document.querySelector('#local-video-discard');
+const localStatus = document.querySelector('#local-video-status');
+let localVideoUrl;
+
+function clearLocalRecording() {
+  localPreview.removeAttribute('src');
+  localPreview.load();
+  if (localVideoUrl) URL.revokeObjectURL(localVideoUrl);
+  localVideoUrl = undefined;
+  localPreview.hidden = localSave.hidden = localDiscard.hidden = true;
+  localRecord.textContent = 'Record video';
+}
+
+localRecord.addEventListener('click', () => localInput.click());
+localInput.addEventListener('change', () => {
+  const file = localInput.files[0];
+  if (!file) return;
+  clearLocalRecording();
+  localVideoUrl = URL.createObjectURL(file);
+  localPreview.src = localVideoUrl;
+  localPreview.hidden = localSave.hidden = localDiscard.hidden = false;
+  localRecord.textContent = 'Retake video';
+  localStatus.textContent = '';
+});
+localPreview.addEventListener('error', () => {
+  localStatus.textContent = 'This video can’t be previewed on this device. You can save it or record another.';
+});
+localDiscard.addEventListener('click', () => {
+  clearLocalRecording();
+  localInput.value = '';
+  localStatus.textContent = 'Video discarded.';
+  localRecord.focus();
+});
+localSave.addEventListener('click', async () => {
+  const file = localInput.files[0];
+  if (!file || !localVideoUrl) return;
+  const files = [file];
+  try {
+    if (navigator.canShare?.({ files })) {
+      await navigator.share({ files });
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = localVideoUrl;
+    link.download = file.name || 'toptiger-round.mov';
+    link.click();
+  } catch (error) {
+    if (error.name !== 'AbortError') localStatus.textContent = 'Couldn’t save this video. Try again.';
+  }
+});
+
+accountRequest('release').then(config => {
+  accountEmailEnabled = config.account_email === true;
+  document.querySelector('#forgot-password').hidden = !accountEmailEnabled;
+  document.querySelector('#resend-verification').hidden = !accountEmailEnabled || emailVerified;
+  const gymTab = gymNav.querySelector('[data-next="in-person"]');
+  gymTab.hidden = config.gym !== true;
+  gymNav.style.setProperty('--tab-count', mainTabs.filter(tab => !tab.hidden).length);
+  const activeTab = mainTabs.filter(tab => !tab.hidden).findIndex(tab => tab.getAttribute('aria-current') === 'page');
+  if (activeTab >= 0) gymNav.style.setProperty('--active-tab', activeTab);
+  if (config.analysis !== true) return;
+  analysisEnabled = true;
+  document.querySelector('#analysis-review').hidden = false;
+  document.querySelector('#local-recording').hidden = true;
+  document.querySelector('#training-title').textContent = 'Analyze';
+  document.querySelectorAll('[data-analysis-only]').forEach(node => { node.hidden = false; });
+  document.querySelector('#coach-tools').hidden = !isCoach;
+  if (savedProfile) restoreReview();
+  if (current === 'training') {
+    refreshReviewHistory();
+    loadPushSettings();
+  }
+  if (current === 'in-person') loadGymReviews(isCoach);
+}).catch(() => {});
+const mailLink = new URLSearchParams(location.hash.slice(1));
+const recoveryStatus = document.querySelector('#recovery-status');
+for (const [id, action, success] of [
+  ['recovery-request', 'password/request', 'If that email has a TopTigerAI account, a reset link will arrive shortly.'],
+  ['recovery-reset', 'password/reset', 'Password updated. Sign in with your new password.'],
+  ['verify-email', 'email/verify', 'Email verified.'],
+]) {
+  const form = document.querySelector('#' + id);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = event.submitter;
+    button.disabled = true;
+    recoveryStatus.textContent = '';
+    const body = Object.fromEntries(new FormData(form));
+    if (id === 'recovery-reset') body.token = mailLink.get('reset');
+    if (id === 'verify-email') body.token = mailLink.get('verify');
+    try {
+      await accountRequest(action, 'POST', body);
+      form.reset();
+      recoveryStatus.textContent = success;
+      if (id !== 'recovery-request') {
+        form.hidden = true;
+        document.querySelector('#recovery-sign-in').hidden = false;
+      }
+    } catch (error) {
+      recoveryStatus.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+document.querySelector('#resend-verification').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const status = document.querySelector('#verification-status');
+  button.disabled = true;
+  try {
+    await accountRequest('email/resend', 'POST');
+    status.textContent = 'Check your inbox for a verification link.';
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+if (mailLink.has('reset') || mailLink.has('verify')) {
+  history.replaceState(null, '', location.pathname + location.search);
+  document.querySelector('#recovery-request').hidden = true;
+  const resetting = mailLink.has('reset');
+  document.querySelector(resetting ? '#recovery-reset' : '#verify-email').hidden = false;
+  document.querySelector('#recovery-title').textContent = resetting ? 'Reset password' : 'Verify email';
+  showScreen('recovery');
+}
 accountRequest('me').then(member => {
   if (current === 'welcome') enterAccount(member);
 }).catch(() => {});

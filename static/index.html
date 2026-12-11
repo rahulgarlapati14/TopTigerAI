@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#000000">
   <meta name="apple-mobile-web-app-title" content="TopTigerAI">
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/boxing.css?v=back-chevron">
+  <link rel="stylesheet" href="/static/boxing.css?v=public-release-accounts">
   <title>TopTigerAI</title>
-  <script type="module" src="/static/boxing.js?v=two-daily-quests"></script>
+  <script type="module" src="/static/boxing.js?v=public-release-accounts"></script>
 </head>
 <body>
   <main class="station">
@@ -32,6 +32,7 @@
         <p id="step-label"></p>
       </div>
       <div class="steps" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <button id="open-profile" type="button" aria-label="Profile" hidden><span id="header-avatar-fallback" aria-hidden="true"></span><img id="header-avatar-photo" alt="" hidden></button>
     </header>
 
     <section class="screen" id="signup" aria-labelledby="signup-title" hidden>
@@ -65,6 +66,25 @@
         <p class="form-status" role="status"></p>
         <button class="primary" type="submit">Sign in <span aria-hidden="true">→</span></button>
       </form>
+      <button class="secondary" id="forgot-password" type="button" data-next="recovery" hidden>Forgot password?</button>
+    </section>
+
+    <section class="screen" id="recovery" aria-labelledby="recovery-title" hidden>
+      <div class="heading"><h2 id="recovery-title" tabindex="-1">Reset password</h2></div>
+      <form id="recovery-request" class="panel profile-form">
+        <label>Email address <input type="email" name="email" autocomplete="email" maxlength="254" required></label>
+        <button class="primary" type="submit">Send reset link</button>
+      </form>
+      <form id="recovery-reset" class="panel profile-form" hidden>
+        <label>New password <input type="password" name="password" autocomplete="new-password" minlength="15" maxlength="128" required></label>
+        <button class="primary" type="submit">Save new password</button>
+      </form>
+      <form id="verify-email" class="panel profile-form" hidden>
+        <p>Confirm your email address for TopTigerAI.</p>
+        <button class="primary" type="submit">Verify email</button>
+      </form>
+      <p id="recovery-status" class="form-status" role="status"></p>
+      <button id="recovery-sign-in" class="secondary" type="button" data-next="login" hidden>Return to sign in</button>
     </section>
 
     <section class="screen" id="about" aria-labelledby="about-title" hidden>
@@ -86,6 +106,7 @@
       </form>
       <button class="secondary" type="button" data-logout>Sign out</button>
       <p class="form-status logout-status" role="status"></p>
+      <button class="secondary" type="button" data-next="giveaways">Redeem an event code</button>
       <details class="panel" id="delete-account-panel">
         <summary>Delete my data</summary>
         <form id="delete-account-form" class="profile-form" method="post">
@@ -178,8 +199,16 @@
       </div>
       <div class="stage-slot"></div>
       <form id="ring-form">
-        <label for="ring-name">Ring name <span class="muted">(optional)</span></label>
+        <label for="ring-name">Ring name</label>
         <input id="ring-name" type="text" maxlength="20" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="e.g. Southpaw">
+        <fieldset class="photo-picker">
+          <legend>Profile photo</legend>
+          <p class="muted">Add a selfie to use as your profile icon. Only you can see it in the app.</p>
+          <button class="secondary" type="button" data-photo-source="camera">Take a selfie</button>
+          <button class="secondary" type="button" data-photo-source="library">Choose a photo</button>
+          <input id="onboarding-photo" type="file" accept="image/*" hidden>
+          <p class="photo-selection muted" role="status"></p>
+        </fieldset>
         <p class="form-status" role="status"></p>
         <button class="primary" type="submit">Enter the gym <span aria-hidden="true">→</span></button>
       </form>
@@ -221,11 +250,37 @@
       </section>
       <section class="panel starting-plan" aria-labelledby="plan-title">
         <p class="eyebrow">Your program</p>
-        <h3 id="plan-title"></h3>
+        <h3 id="plan-title" tabindex="-1"></h3>
         <p id="plan-description" class="program-description"></p>
-        <p id="plan-start" class="muted"></p>
-        <p id="plan-boxing-track" class="muted" hidden></p>
-        <ul id="plan-focus"></ul>
+        <div class="program-next">
+          <h4>Start here</h4>
+          <p id="plan-start"></p>
+          <button class="primary" id="program-start" type="button" disabled>Start my program</button>
+          <form id="program-session" class="profile-form" hidden>
+            <h4 id="program-session-title"></h4>
+            <p id="program-session-drill"></p>
+            <label for="program-difficulty">How did the session feel?</label>
+            <select id="program-difficulty" required>
+              <option value="">Choose how it felt</option>
+              <option value="easy">Too easy</option>
+              <option value="right">About right</option>
+              <option value="hard">Too hard</option>
+            </select>
+            <button class="primary" type="submit">Finish session</button>
+          </form>
+          <p id="program-status" class="form-status" role="status"></p>
+        </div>
+        <details class="program-details">
+          <summary>See your session plan</summary>
+          <p id="plan-boxing-track" hidden></p>
+          <ol id="plan-session"></ol>
+          <h4>When to move on</h4>
+          <p id="plan-progress"></p>
+          <div id="plan-goals">
+            <h4>Your focus</h4>
+            <ul id="plan-focus"></ul>
+          </div>
+        </details>
       </section>
       <details class="panel coach-panel">
         <summary><strong>Talk to a coach</strong></summary>
@@ -235,8 +290,82 @@
           <a class="secondary" href="tel:+17049981961">Call the gym</a>
         </div>
       </details>
-      <button class="secondary" type="button" data-logout>Sign out</button>
-      <p class="form-status logout-status" role="status"></p>
+    </section>
+
+    <section class="screen" id="profile" aria-labelledby="profile-title" hidden>
+      <div class="heading">
+        <h2 id="profile-title" tabindex="-1">Profile</h2>
+      </div>
+      <section class="panel profile-overview" aria-labelledby="profile-name">
+        <div class="fighter-profile">
+          <div id="profile-avatar" aria-hidden="true"></div>
+          <div class="profile-identity">
+            <h3 id="profile-name"></h3>
+            <p class="muted" id="profile-level"></p>
+          </div>
+          <button id="edit-profile-photo" class="secondary" type="button" aria-controls="profile-photo-details" aria-expanded="false">Edit photo</button>
+        </div>
+        <dl class="profile-stats" aria-label="Training stats">
+          <div><dt>Rounds</dt><dd id="profile-rounds">—</dd></div>
+          <div><dt>Days this week</dt><dd id="profile-days">—</dd></div>
+        </dl>
+      </section>
+      <section class="panel profile-training" id="profile-photo-details" aria-label="Profile photo" hidden>
+        <form id="profile-photo-form" class="profile-form">
+          <div class="photo-picker">
+            <button class="secondary" type="button" data-photo-source="camera">Take a selfie</button>
+            <button class="secondary" type="button" data-photo-source="library">Choose a photo</button>
+            <input id="profile-photo" type="file" accept="image/*" hidden>
+            <p class="photo-selection muted" role="status"></p>
+          </div>
+          <button class="primary" type="submit" disabled>Save photo</button>
+        </form>
+        <button id="remove-profile-photo" class="secondary" type="button" hidden>Remove photo</button>
+        <p id="profile-photo-status" class="form-status" role="status"></p>
+      </section>
+      <section class="panel profile-training" aria-labelledby="profile-recent-title">
+        <div class="section-line"><h3 id="profile-recent-title">Training log</h3><p class="muted">Last 7 days</p></div>
+        <p id="profile-recent-empty" class="muted">Loading training history…</p>
+        <ul id="profile-recent" class="meal-list"></ul>
+        <button id="profile-more-rounds" class="secondary" type="button" aria-expanded="false" aria-controls="profile-recent" hidden>Show more rounds</button>
+      </section>
+      <section class="panel profile-training" aria-labelledby="profile-milestones-title">
+        <h3 id="profile-milestones-title">Milestones</h3>
+        <ul class="meal-list">
+          <li class="profile-milestone"><span><strong>First Bell</strong><small>Complete your first round</small></span><strong id="profile-first-bell">—</strong></li>
+          <li class="profile-milestone"><span><strong>Ten Rounds</strong><small>Complete ten rounds</small></span><strong id="profile-ten-rounds">—</strong></li>
+        </ul>
+      </section>
+      <section class="panel profile-training" id="profile-account" aria-labelledby="profile-account-title">
+        <h3 id="profile-account-title">Account</h3>
+        <button class="secondary" id="resend-verification" type="button" hidden>Send verification email</button>
+        <p id="verification-status" class="form-status" role="status"></p>
+        <button class="secondary" type="button" data-next="giveaways">Giveaways</button>
+        <button class="secondary" type="button" data-logout>Sign out</button>
+        <p class="form-status logout-status" role="status"></p>
+      </section>
+    </section>
+
+    <section class="screen" id="giveaways" aria-labelledby="giveaways-title" hidden>
+      <div class="heading"><h2 id="giveaways-title" tabindex="-1">Giveaways</h2></div>
+      <form id="giveaway-form" class="panel profile-form">
+        <label for="giveaway-code">Event code</label>
+        <p class="muted">Enter the code you received at the event. Entry is free.</p>
+        <input id="giveaway-code" type="text" maxlength="24" autocapitalize="characters" autocomplete="off" spellcheck="false" required>
+        <div id="giveaway-preview" hidden>
+          <h3 id="giveaway-name"></h3>
+          <p id="giveaway-prize"></p>
+          <p id="giveaway-deadline" class="muted"></p>
+          <details><summary>Giveaway rules</summary><p id="giveaway-rules" style="white-space: pre-line"></p></details>
+          <label class="consent"><input id="giveaway-consent" type="checkbox"> I meet the eligibility requirements and accept the giveaway rules.</label>
+        </div>
+        <button class="primary" type="submit">Check event code</button>
+        <p id="giveaway-status" class="form-status" role="status"></p>
+      </form>
+      <section class="panel profile-training" aria-labelledby="giveaway-entries-title">
+        <h3 id="giveaway-entries-title">Your entries</h3>
+        <ul id="giveaway-entries" class="meal-list"></ul>
+      </section>
     </section>
 
     <section class="screen" id="round" aria-labelledby="round-title" hidden>
@@ -250,15 +379,15 @@
         <video id="round-camera" autoplay muted playsinline aria-hidden="true" hidden></video>
         <div class="round-hud">
           <p id="round-clock" role="timer" aria-label="Time remaining">2:00</p>
-          <button type="button" id="round-camera-toggle">Enable camera</button>
+          <button type="button" id="round-camera-toggle" data-analysis-only hidden>Enable camera</button>
         </div>
-        <div class="round-counts" aria-label="Estimated arm throws">
+        <div class="round-counts" aria-label="Estimated arm throws" data-analysis-only hidden>
           <p>Estimated throws <strong id="round-total">—</strong></p>
           <dl><div><dt>Left</dt><dd id="round-left">—</dd></div>
             <div><dt>Right</dt><dd id="round-right">—</dd></div></dl>
         </div>
         <div class="round-controls">
-          <p id="round-pose-status" role="status">Enable the camera for live counting.</p>
+          <p id="round-pose-status" role="status" data-analysis-only hidden>Enable the camera for live counting.</p>
           <p id="round-status" role="status"></p>
           <button type="button" id="round-toggle">Start round</button>
         </div>
@@ -268,8 +397,18 @@
     <section class="screen" id="training" aria-labelledby="training-title" hidden>
       <div class="heading">
         <p class="eyebrow" id="fighter-card">Boxing</p>
-        <h2 id="training-title" tabindex="-1">Analyze</h2>
+        <h2 id="training-title" tabindex="-1">Record your round</h2>
       </div>
+      <section class="panel profile-training" id="local-recording" aria-label="Record on this device">
+        <p class="muted">Record a solo clip, preview it, and save it to your device. Your video stays on this device.</p>
+        <input id="local-video-input" type="file" accept="video/*" capture="environment" hidden>
+        <button id="local-record" class="primary" type="button">Record video</button>
+        <video id="local-video-preview" class="private-review-video" controls playsinline hidden></video>
+        <button id="local-video-save" class="secondary" type="button" hidden>Save video</button>
+        <button id="local-video-discard" class="secondary" type="button" hidden>Discard video</button>
+        <p id="local-video-status" class="form-status" role="status"></p>
+      </section>
+      <div id="analysis-review" hidden style="display: contents">
       <section class="panel analyze-intro">
         <span class="bout-mark" aria-hidden="true">01</span>
         <div><p class="eyebrow">Video analysis</p><h3>Review your boxing</h3><p class="muted">Add a short solo clip for pose observations and a filming suggestion.</p></div>
@@ -278,7 +417,33 @@
         <button class="secondary" type="button" id="record-video">Record</button>
         <button class="primary" type="button" id="choose-video">Upload a video</button>
       </div>
-      <a href="/static/pose-check.html" class="secondary">Check throw-count accuracy locally</a>
+      <input id="video" type="file" accept="video/*,.mp4,.mov,.webm" form="upload-form" hidden>
+      <form id="upload-form" class="panel" aria-labelledby="upload-title" hidden>
+        <fieldset id="upload-fields">
+          <h3 id="upload-title">Confirm your video</h3>
+          <p id="clip-selection" class="muted" role="status"></p>
+          <label for="review-mode">Recording mode</label>
+          <select id="review-mode"><option value="clip">Short clip · up to 1 minute</option><option value="round">Round · up to 3 minutes</option></select>
+          <label for="lead-arm">Lead arm</label>
+          <select id="lead-arm">
+            <option value="left">Left</option>
+            <option value="right">Right</option>
+          </select>
+          <p id="limits" class="muted">MP4, MOV or WebM. Up to 25 MB for a clip or 250 MB for a round. Keep both arms in frame.</p>
+          <label class="consent">
+            <input id="consent" type="checkbox" required>
+            <span>I’m 18 or older, have permission to record, and consent to uploading this clip and saving its analysis in my history. Only I appear in the video.</span>
+          </label>
+          <label class="consent"><input id="share-review" type="checkbox"> Share this clip with gym coaches for feedback.</label>
+          <label class="consent" id="leaderboard-option" hidden><input id="share-leaderboard" type="checkbox"> Enter this round’s estimated count on the gym leaderboard. A ring name is required.</label>
+          <button class="primary" id="analyze-submit" type="submit" disabled>Analyze video <span aria-hidden="true">→</span></button>
+        </fieldset>
+      </form>
+      <section class="panel review-upload-status" aria-label="Video review">
+        <p id="status" role="status" aria-live="polite"></p>
+        <button type="button" class="secondary" id="stop-sharing" hidden>Stop sharing this review</button>
+        <button id="delete" type="button" hidden>Delete session and video</button>
+      </section>
       <button class="secondary" id="new-review" type="button" hidden>Start another review</button>
       <div id="review-push-controls" hidden>
         <button class="secondary review-push-button" id="review-push-button" type="button">Notify me when reviews finish</button>
@@ -301,38 +466,13 @@
         </details>
       </section>
 
-      <section class="panel" aria-label="Video review">
-        <form id="upload-form">
-          <fieldset id="upload-fields">
-            <label for="review-mode">Recording mode</label>
-            <select id="review-mode"><option value="clip">Short clip · up to 1 minute</option><option value="round">Round · up to 3 minutes</option></select>
-            <label for="lead-arm">Lead arm</label>
-            <select id="lead-arm">
-              <option value="left">Left</option>
-              <option value="right">Right</option>
-            </select>
-            <input id="video" type="file" accept="video/*,.mp4,.mov,.webm" hidden>
-            <p id="clip-selection" class="muted" role="status">No clip selected</p>
-            <p id="limits" class="muted">MP4, MOV or WebM. Up to 25 MB for a clip or 250 MB for a round. Keep both arms in frame.</p>
-            <label class="consent">
-              <input id="consent" type="checkbox" required>
-              <span>I’m 18 or older, have permission to record, and consent to uploading this clip and saving its analysis in my history. Only I appear in the video.</span>
-            </label>
-            <label class="consent"><input id="share-review" type="checkbox"> Share this clip with gym coaches for feedback.</label>
-            <label class="consent" id="leaderboard-option" hidden><input id="share-leaderboard" type="checkbox"> Enter this round’s estimated count on the gym leaderboard. A ring name is required.</label>
-            <button class="primary" id="analyze-submit" type="submit" disabled>Get suggestion <span aria-hidden="true">→</span></button>
-          </fieldset>
-        </form>
-        <p id="status" role="status" aria-live="polite"></p>
-        <button type="button" class="secondary" id="stop-sharing" hidden>Stop sharing this review</button>
-        <button id="delete" type="button" hidden>Delete session and video</button>
-      </section>
       <section class="panel review-history" aria-labelledby="review-history-title">
         <h3 id="review-history-title">Review history</h3>
         <p id="review-bests" class="muted"></p>
         <ul id="review-weeks" class="meal-list"></ul>
         <ul id="review-history" class="meal-list"></ul>
       </section>
+      </div>
     </section>
 
     <section class="screen" id="calibrate" aria-labelledby="calibrate-title" hidden>
@@ -400,7 +540,7 @@
         <button id="gym-more-registrations" type="button" class="secondary" hidden>Load more members</button>
         <p id="gym-registration-status" class="form-status" role="status"></p>
       </section>
-      <section class="panel review-history">
+      <section class="panel review-history" id="analysis-leaderboard" data-analysis-only hidden>
         <h3>Round leaderboard</h3>
         <p class="muted">Opt-in rounds with an estimated count and at least 2:50 of video.</p>
         <ul id="leaderboard" class="meal-list" aria-label="Round leaderboard"></ul>
@@ -421,12 +561,18 @@
     </section>
 
     <section class="screen" id="store" aria-labelledby="store-title" hidden>
-      <div class="heading"><h2 id="store-title" tabindex="-1">Store</h2></div>
-      <section class="panel store-panel">
-        <img src="/static/top-tiger-logo.png" width="300" height="198" alt="Top Tiger Team Boxing">
-        <h3>Gym merch and gear</h3>
-        <p class="muted">Visit the gym’s product store for its latest offerings.</p>
-        <a class="primary" href="https://toptigerteamboxing.com/product-store/" target="_blank" rel="noopener noreferrer">Visit product store <span aria-hidden="true">↗</span><span class="visually-hidden">(opens in a new tab)</span></a>
+      <div class="heading"><h2 id="store-title" tabindex="-1">Gym passes</h2></div>
+      <p id="store-status" class="form-status" role="status"></p>
+      <div id="store-passes" class="pass-deck"></div>
+      <section id="store-checkout" class="panel" aria-labelledby="store-checkout-title" hidden>
+        <h3 id="store-checkout-title" tabindex="-1">Checkout</h3>
+        <button id="store-close-checkout" class="secondary" type="button">Back to passes</button>
+        <div id="stripe-checkout"></div>
+      </section>
+      <section id="store-order-panel" class="panel store-panel" aria-labelledby="store-orders-title" hidden>
+        <h3 id="store-orders-title">Your purchases</h3>
+        <ul id="store-orders" class="meal-list"></ul>
+        <button id="store-refresh-orders" class="secondary" type="button">Refresh payment status</button>
       </section>
     </section>
 
@@ -434,7 +580,7 @@
       <button type="button" data-next="gym">Corner</button>
       <button type="button" data-next="training">Review</button>
       <button type="button" data-next="calibrate">Fuel</button>
-      <button type="button" data-next="in-person">Gym</button>
+      <button type="button" data-next="in-person" hidden>Gym</button>
       <button type="button" data-next="store">Store</button>
     </nav>
 

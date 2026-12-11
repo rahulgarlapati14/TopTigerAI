@@ -1,0 +1,29 @@
+{$TOPTIGER_DOMAIN} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		X-Frame-Options "DENY"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		Permissions-Policy "camera=(self), microphone=(self), geolocation=()"
+	}
+
+	@private path /metrics /health/ready /docs /redoc /openapi.json /static/pose-check* /static/throw-detector*
+	respond @private 404
+
+	@public path / /health /static/* /api/auth/* /api/sessions/*
+	handle @public {
+		request_body {
+			max_size 192000
+		}
+		reverse_proxy api:8000 {
+			header_up -Authorization
+			header_up -X-TopTiger-Pilot
+			header_up X-TopTiger-Client {remote_host}
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}

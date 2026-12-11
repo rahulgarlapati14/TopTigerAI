@@ -22,8 +22,9 @@ let uploading = false;
 
 function updateClipSelection() {
   const clip = videoInput.files[0];
-  clipSelection.textContent = clip ? clip.name : 'No clip selected';
+  clipSelection.textContent = clip?.name ?? '';
   analyzeSubmit.disabled = !clip;
+  form.hidden = Boolean(session) || !clip;
 }
 
 element('record-video').addEventListener('click', () => {
@@ -34,7 +35,11 @@ element('choose-video').addEventListener('click', () => {
   videoInput.removeAttribute('capture');
   videoInput.click();
 });
-videoInput.addEventListener('change', updateClipSelection);
+videoInput.addEventListener('change', () => {
+  for (const id of ['consent', 'share-review', 'share-leaderboard']) element(id).checked = false;
+  status.textContent = '';
+  updateClipSelection();
+});
 reviewMode.addEventListener('change', () => {
   element('leaderboard-option').hidden = reviewMode.value !== 'round';
 });
@@ -131,7 +136,7 @@ form.addEventListener('submit', async event => {
     remove.hidden = !session;
     newReview.hidden = !session;
     fields.disabled = Boolean(session);
-    form.hidden = Boolean(session);
+    updateClipSelection();
     videoActions.hidden = Boolean(session);
   }
 });
@@ -280,7 +285,7 @@ function clearReview() {
   updateClipSelection();
   videoActions.hidden = false;
   remove.hidden = newReview.hidden = element('result').hidden = true;
-  form.hidden = fields.disabled = false;
+  fields.disabled = false;
   status.textContent = '';
 }
 
