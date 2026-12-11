@@ -94,6 +94,20 @@ def test_shared_round_permissions_history_and_data_deletion(monkeypatch):
         profile = {'ring_name': 'Test tiger', 'tiger_type': '', 'finish': 'amber',
                    'experience': 'rookie', 'training_months': 4, 'goals': ['basics']}
         assert member.put('/api/auth/profile', json=profile, headers=headers).status_code == 200
+        program = '/api/auth/gym/program'
+        assert member.get(program).json() == {'current': None, 'last_completed': None}
+        assert member.put(program + '/sessions/2', headers=headers).status_code == 409
+        first = member.put(program + '/sessions/1', headers=headers).json()['current']
+        assert first['track'] == 'rookie' and first['lesson'] == 1
+        assert member.get(program).json()['current'] == first
+        assert coach.get(program).json()['current'] is None
+        done = member.put(program + '/sessions/1/complete', headers=headers, json={'difficulty': 'hard'})
+        assert done.json()['last_completed']['feedback'] == 'hard'
+        second = member.put(program + '/sessions/2', headers=headers).json()['current']
+        assert second['lesson'] == 1 and second['adjustment'] == 'shorter'
+        assert member.put(program + '/sessions/2/complete', headers=headers, json={'difficulty': 'easy'}).status_code == 200
+        third = member.put(program + '/sessions/3', headers=headers).json()['current']
+        assert third['lesson'] == 2 and third['adjustment'] == 'challenge'
         assert coach.get('/api/sessions/coach').status_code == 403
         with connection() as db:
             db.execute("INSERT INTO coaches (member_id) SELECT id FROM members WHERE email='round-coach@example.com'")
@@ -376,3 +390,146 @@ def test_gym_presence_and_coach_registration_privacy(monkeypatch):
         future = int(time.time()) + gym.VISIT_SECONDS + 1
         monkeypatch.setattr(gym, 'time', type('Future', (), {'time': staticmethod(lambda: future)}))
         assert all(row['name'] != 'Map Tiger' for row in coach.get('/api/auth/gym/presence').json()['tigers'])
+
+
+def test_store_pass_checkout_and_signed_payment_confirmation(monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    import time
+    from uuid import uuid4
+    from app import store
+
+    monkeypatch.delenv('TOPTIGER_STORE_CATALOG', raising=False)
+    headers = {'X-TopTiger-Request': '1'}
+    order_id = str(uuid4())
+    cart = {'attempt': order_id, 'items': [{'id': 'monthly-membership', 'quantity': 1}]}
+    route = '/api/auth/store'
+    with TestClient(app, base_url='https://localhost') as member:
+        assert member.get(route + '/catalog').status_code == 401
+        assert member.post('/api/auth/signup', headers=headers, json={
+            'email': 'store-buyer@example.com', 'password': 'a long sample password',
+            'first_name': 'Store', 'last_name': 'Buyer',
+        }).status_code == 201
+        assert member.get(route + '/catalog').json()['demo']
+        assert member.post(route + '/checkout', headers=headers, json=cart).status_code == 503
+        monkeypatch.setenv('TOPTIGER_STORE_CATALOG', json.dumps(store.DEMO_PRODUCTS))
+        monkeypatch.setenv('TOPTIGER_STRIPE_SECRET_KEY', 'sk_test_fake')
+        monkeypatch.setenv('TOPTIGER_STRIPE_PUBLISHABLE_KEY', 'pk_test_fake')
+        monkeypatch.setenv('TOPTIGER_STRIPE_WEBHOOK_SECRET', 'whsec_fake')
+        monkeypatch.setenv('TOPTIGER_STORE_ORIGIN', 'https://localhost')
+        stripe = MagicMock()
+        stripe.return_value.json.return_value = {'id': 'cs_test_pass', 'client_secret': 'client-test'}
+        monkeypatch.setattr(store.httpx, 'post', stripe)
+        assert member.post(route + '/checkout', headers=headers, json=cart).status_code == 200
+        assert stripe.call_args.kwargs['data']['mode'] == 'subscription'
+        assert stripe.call_args.kwargs['data']['line_items[0][price_data][unit_amount]'] == 20000
+        assert member.get(route + '/orders').json()[0]['status'] == 'pending'
+        webhook = '/api/store/stripe-webhook'
+        payload = json.dumps({'type': 'checkout.session.completed', 'livemode': False, 'data': {'object': {
+            'id': 'cs_test_pass', 'payment_status': 'paid', 'currency': 'usd', 'amount_total': 20000,
+            'metadata': {'order_id': order_id},
+        }}}).encode()
+        assert member.post(webhook, content=payload).status_code == 400
+        timestamp = str(int(time.time()))
+        signature = hmac.new(b'whsec_fake', timestamp.encode() + b'.' + payload, hashlib.sha256).hexdigest()
+        for _ in range(2):
+            assert member.post(webhook, content=payload, headers={'Stripe-Signature': f't={timestamp},v1={signature}'}).status_code == 200
+        assert member.get(route + '/orders').json()[0]['status'] == 'paid'
+
+
+def test_event_giveaway_personal_codes_and_membership_independence():
+    import time
+    from app import giveaways
+
+    route = '/api/auth/giveaways'
+    headers = {'X-TopTiger-Request': '1'}
+    now = int(time.time())
+    with TestClient(app, base_url='https://localhost') as attendee, TestClient(app, base_url='https://localhost') as other:
+        assert attendee.get(route).status_code == 401
+        for index, browser in enumerate((attendee, other)):
+            assert browser.post('/api/auth/signup', headers=headers, json={
+                'email': f'giveaway-{index}@example.com', 'password': 'a long sample password',
+                'first_name': 'Event', 'last_name': 'Attendee',
+            }).status_code == 201
+        with connection() as con:
+            con.execute("UPDATE members SET registered_at='2020-01-01T00:00:00Z' WHERE email='giveaway-0@example.com'")
+            codes = giveaways.create_campaign(con, 'launch-test', 'Launch Giveaway', 'Gym gear', 'Test rules', now - 5, now + 60, 50)
+            future = giveaways.create_campaign(con, 'future-test', 'Future', 'Gym gear', 'Test rules', now + 60, now + 120, 1)
+        assert len(set(codes)) == 50
+        assert attendee.get(route).json() == {'entries': []}
+        assert attendee.post(route + '/preview', headers=headers, json={'code': future[0]}).status_code == 404
+        assert attendee.post(route + '/preview', headers=headers, json={'code': codes[0].lower()}).json()['title'] == 'Launch Giveaway'
+        assert attendee.post(route + '/redeem', headers=headers, json={'code': codes[0], 'accept_rules': False}).status_code == 422
+        body = {'code': codes[0], 'accept_rules': True}
+        assert attendee.post(route + '/redeem', headers=headers, json=body).status_code == 200
+        assert attendee.post(route + '/redeem', headers=headers, json=body).status_code == 200
+        assert len(attendee.get(route).json()['entries']) == 1
+        assert other.get(route).json() == {'entries': []}
+        assert other.post(route + '/redeem', headers=headers, json=body).status_code == 404
+        other_code = {'code': codes[1], 'accept_rules': True}
+        assert attendee.post(route + '/redeem', headers=headers, json=other_code).status_code == 409
+        assert other.post(route + '/redeem', headers=headers, json=other_code).status_code == 200
+        with connection() as con:
+            con.execute("UPDATE giveaway_campaigns SET closed_at=? WHERE id='launch-test'", (now,))
+        assert other.post(route + '/preview', headers=headers, json={'code': codes[2]}).status_code == 404
+
+
+def test_public_release_gate(monkeypatch):
+    monkeypatch.setattr(main, 'PUBLIC_MVP', True)
+    monkeypatch.setattr(main, 'PUBLIC_GYM', False)
+    with TestClient(app, base_url='https://localhost') as browser:
+        config = browser.get('/api/auth/release')
+        assert config.json()['analysis'] is False and config.json()['gym'] is False
+        assert len(config.headers['X-Request-ID']) == 32
+        assert browser.get('/health/ready').json() == {'status': 'ready'}
+        headers = {'X-TopTiger-Request': '1'}
+        assert browser.post('/api/sessions', json={}, headers=headers).status_code == 404
+        assert browser.post('/api/sessions/fake/video', files={'video': ('test.mp4', b'clip')}, headers=headers).status_code == 404
+        assert browser.get('/api/auth/gym/presence').status_code == 404
+        assert browser.get('/api/auth/gym/progress').status_code == 401
+
+
+def test_sentry_release_event_uses_allowlisted_fields():
+    from app.telemetry import scrub_error_event
+
+    event = {'release': 'rehearsal', 'request': {'data': 'private'}, 'user': {'email': 'private'},
+             'tags': {'request_id': 'test-id', 'account': 'private'}, 'breadcrumbs': {'values': ['private']},
+             'exception': {'values': [{'type': 'RuntimeError', 'value': 'private',
+              'stacktrace': {'frames': [{'function': 'operation', 'lineno': 22, 'vars': {'token': 'private'}}]}}]}}
+    assert scrub_error_event(event, None) == {
+        'release': 'rehearsal', 'tags': {'request_id': 'test-id'}, 'exception': {
+            'values': [{'type': 'RuntimeError', 'stacktrace': {'frames': [{'function': 'operation', 'lineno': 22}]}}],
+        },
+    }
+
+
+def test_password_recovery_token_revokes_existing_session(monkeypatch):
+    from app import member_auth
+
+    for name in ('HOST', 'USER', 'PASSWORD', 'FROM'):
+        monkeypatch.setenv('TOPTIGER_SMTP_' + name, 'test@example.com' if name == 'FROM' else 'test')
+    monkeypatch.setenv('TOPTIGER_PUBLIC_ORIGIN', 'https://localhost')
+    smtp = MagicMock()
+    monkeypatch.setattr(member_auth.smtplib, 'SMTP_SSL', smtp)
+    sent = smtp.return_value.__enter__.return_value.send_message
+
+    def token():
+        return sent.call_args.args[0].get_content().split('#')[-1].split('=', 1)[1].split()[0]
+
+    headers = {'X-TopTiger-Request': '1'}
+    old = {'email': 'recovery@example.com', 'password': 'a long sample password'}
+    with TestClient(app, base_url='https://localhost') as browser, TestClient(app, base_url='https://localhost') as other:
+        assert browser.post('/api/auth/signup', json={**old, 'first_name': 'Test', 'last_name': 'Recovery'}, headers=headers).status_code == 201
+        verify = {'token': token()}
+        assert browser.post('/api/auth/email/verify', json=verify, headers=headers).status_code == 204
+        assert browser.post('/api/auth/email/verify', json=verify, headers=headers).status_code == 400
+        assert browser.get('/api/auth/me').json()['email_verified']
+        assert other.post('/api/auth/login', json=old, headers=headers).status_code == 200
+        assert browser.post('/api/auth/password/request', json={'email': old['email']}, headers=headers).status_code == 204
+        reset = {'token': token(), 'password': 'a different long password'}
+        assert browser.post('/api/auth/password/reset', json=reset, headers=headers).status_code == 204
+        assert other.get('/api/auth/me').status_code == 401
+        assert browser.post('/api/auth/password/reset', json=reset, headers=headers).status_code == 400
+        assert browser.post('/api/auth/login', json=old, headers=headers).status_code == 401
+        assert browser.post('/api/auth/login', json={**old, 'password': reset['password']}, headers=headers).status_code == 200

@@ -98,7 +98,8 @@ h3 { margin: 0; font-size: 1.25rem; line-height: 1.2; }
 .topbar-brand { display: flex; align-items: center; gap: 10px; }
 .topbar-brand img { display: block; object-fit: contain; flex: none; }
 .topbar p { color: var(--muted); font-size: .75rem; }
-#back, #delete {
+.topbar p:empty { display: none; }
+#back, #open-profile, #delete {
   min-height: 44px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -126,6 +127,26 @@ h3 { margin: 0; font-size: 1.25rem; line-height: 1.2; }
   transform: translateX(2px) rotate(45deg);
 }
 #back:active:not(:disabled) { background: #513018; }
+#open-profile {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--accent);
+}
+#open-profile:active { background: #362418; }
+#open-profile span { display: grid; justify-items: center; gap: 3px; }
+#open-profile span::before, #open-profile span::after { content: ''; border: 2px solid currentColor; }
+#open-profile span::before { width: 8px; height: 8px; border-radius: 50%; }
+#open-profile span::after { width: 16px; height: 8px; border-radius: 10px 10px 4px 4px; }
+#header-avatar-photo, #profile-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+#header-avatar-photo { width: 44px; height: 44px; border-radius: 50%; }
+#profile-photo-form { margin-block: 8px; }
+.photo-picker { display: grid; gap: 8px; }
+.photo-selection { overflow-wrap: anywhere; }
+.photo-selection:empty { display: none; }
 .steps { display: flex; gap: 4px; }
 .steps i { width: clamp(6px, 2vw, 11px); height: 4px; background: var(--line); transform: skewX(-22deg); }
 .steps i.active { background: var(--accent); }
@@ -217,6 +238,24 @@ fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
 .gym-progress p { font-size: .9rem; font-weight: 650; }
 .gym-progress strong { color: var(--accent); }
 .gym-progress progress { display: block; width: 100%; height: 10px; accent-color: var(--accent); }
+.profile-overview { display: grid; gap: 16px; }
+.fighter-profile { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.profile-identity { overflow-wrap: anywhere; }
+.profile-identity p { margin-top: 2px; font-size: .85rem; }
+#profile-avatar { display: grid; place-items: center; width: 56px; height: 56px; border: 1px solid #f68d2670; border-radius: 50%; background: #302116; }
+#profile-avatar canvas { width: 40px; height: 40px; animation: none; }
+#edit-profile-photo { padding-inline: 10px; white-space: nowrap; font-size: .8rem; }
+.profile-training { display: grid; gap: 12px; }
+.profile-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.profile-stats div { display: flex; flex-direction: column-reverse; align-items: center; gap: 3px; text-align: center; }
+.profile-stats div + div { border-inline-start: 1px solid var(--line); }
+.profile-stats dt, #profile-recent small { color: var(--muted); font-size: .8rem; }
+.profile-stats dd { margin: 0; color: var(--accent); font-size: 1.3rem; font-weight: 800; }
+#profile-recent li, .profile-milestone { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.profile-milestone small { display: block; color: var(--muted); }
+.profile-milestone > strong { color: var(--accent); font-size: .8rem; }
+#profile-account #delete-account-panel { padding: 0; border: 0; background: none; box-shadow: none; }
+#profile-account #delete-account-panel summary { min-height: 44px; padding-block: 10px; }
 .coach-panel { color: inherit; }
 .coach-panel summary { min-height: 44px; padding-block: 10px; }
 .coach-panel summary::marker { color: var(--accent); }
@@ -275,9 +314,15 @@ select, input[type=file], input[type=text], input[type=number], input[type=email
 .profile-choices small { display: block; margin-top: 3px; color: var(--muted); }
 .goal-choices input[type=checkbox] { margin: 0; }
 #goals-error { color: var(--accent); }
-.starting-plan { display: grid; gap: 8px; }
-.starting-plan ul { margin: 0; padding-inline-start: 20px; }
-.starting-plan li + li { margin-top: 4px; }
+.starting-plan { display: grid; gap: 10px; }
+.starting-plan h4 { margin: 0; color: var(--text, #fff); }
+.program-next { display: grid; gap: 8px; margin-top: 4px; padding: 12px; background: #f68d2610; border: 1px solid #f68d2654; border-radius: 12px; }
+.program-details { border-top: 1px solid var(--line); }
+.program-details summary { min-height: 44px; padding-block: 12px; color: var(--accent); font-weight: 750; }
+.program-details ol, .program-details ul { margin: 8px 0 12px; padding-inline-start: 22px; }
+.program-details li + li { margin-top: 6px; }
+.program-details li::marker { color: var(--accent); }
+#plan-goals { margin-top: 12px; }
 .measurement { display: grid; grid-template-columns: minmax(0, 1fr) 86px; gap: 8px; }
 .measurement + label { margin-top: 6px; }
 input::file-selector-button { font: inherit; margin-inline-end: 8px; }
@@ -291,7 +336,7 @@ summary { cursor: pointer; padding-block: 6px; }
 #observations { white-space: pre-line; overflow-wrap: anywhere; }
 .with-nav { padding-bottom: calc(94px + env(safe-area-inset-bottom)); }
 .gym-nav {
-  --tab-count: 5;
+  --tab-count: 4;
   --nav-padding: 5px;
   --active-tab: 0;
   position: fixed;
@@ -367,6 +412,7 @@ summary { cursor: pointer; padding-block: 6px; }
 .video-actions { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; }
 .video-actions .primary { justify-content: center; }
 #clip-selection { overflow-wrap: anywhere; }
+.review-upload-status:not(:has(#status:not(:empty), button:not([hidden]))) { display: none; }
 #stop-sharing { width: 100%; margin-bottom: 8px; }
 .review-history { display: grid; gap: 12px; }
 .review-push-button { width: 100%; }
@@ -390,8 +436,35 @@ summary { cursor: pointer; padding-block: 6px; }
 .meal-list li { padding: 12px; background: var(--surface-gloss); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--surface-edge); overflow-wrap: anywhere; }
 .check-in-panel { display: grid; gap: 10px; }
 .store-panel { display: grid; gap: 12px; }
-.store-panel img { display: block; width: min(100%, 150px); height: auto; border-radius: 6px; }
-.store-panel a { text-decoration: none; margin-top: 4px; }
+.pass-deck { display: grid; gap: 12px; }
+.pass-card {
+  --pass-edge: #d88964;
+  --pass-surface: #4e281b;
+  color: inherit;
+  border: 1px solid var(--pass-edge);
+  border-radius: 18px;
+  background: radial-gradient(ellipse at top right, var(--pass-surface), #151310 75%);
+  box-shadow: inset 0 1px 1px #fff3, 0 8px 16px #0005;
+  perspective: 600px;
+}
+.pass-card[data-finish="amber"] { --pass-edge: #f6a845; --pass-surface: #613a13; }
+.pass-card[data-finish="ivory"] { --pass-edge: #b6afa0; --pass-surface: #403c36; }
+.pass-card summary {
+  display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; gap: 10px;
+  align-items: center; min-height: 88px; padding: 14px; list-style: none; border-radius: inherit;
+}
+.pass-card summary::-webkit-details-marker { display: none; }
+.pass-card summary strong { font-size: clamp(1rem, 4.7vw, 1.3rem); }
+.pass-card summary span { display: flex; align-items: center; gap: 7px; color: var(--pass-edge); font-weight: 800; font-size: .85rem; }
+.pass-card summary span::after { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.pass-card[open] summary span::after { transform: rotate(225deg); }
+.pass-card img { object-fit: contain; }
+.pass-detail { display: grid; gap: 12px; border-top: 1px solid #fff3; padding: 14px; }
+#store-checkout { display: grid; gap: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  .pass-card[open] .pass-detail { transform-origin: top; animation: pass-reveal 260ms ease-out both; }
+  @keyframes pass-reveal { from { opacity: 0; transform: rotateX(-20deg) translateY(-5px); } }
+}
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .gym-floor-panel { display: grid; gap: 12px; }

@@ -27,6 +27,12 @@ def init_gym(con):
     )''')
     if 'quest' not in columns(con, 'training_rounds'):
         con.execute("ALTER TABLE training_rounds ADD COLUMN quest TEXT NOT NULL DEFAULT 'shadowboxing'")
+    con.execute('''CREATE TABLE IF NOT EXISTS program_sessions (
+        member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        number INTEGER NOT NULL, track TEXT NOT NULL, lesson INTEGER NOT NULL,
+        adjustment TEXT NOT NULL, started_at BIGINT NOT NULL, completed_at BIGINT,
+        feedback TEXT, PRIMARY KEY (member_id,number)
+    )''')
     con.execute('''CREATE TABLE IF NOT EXISTS gym_bouts (
         id TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
         outcome TEXT NOT NULL
@@ -42,6 +48,63 @@ def init_gym(con):
 
 class CheckIn(BaseModel):
     level: int = Field(ge=1, le=10000)
+
+
+class ProgramFeedback(BaseModel):
+    difficulty: Literal['easy', 'right', 'hard']
+
+
+def program_state(con, member_id):
+    sessions = con.execute('''SELECT number,track,lesson,adjustment,started_at,completed_at,feedback
+        FROM program_sessions WHERE member_id=? ORDER BY number DESC LIMIT 2''', (member_id,)).fetchall()
+    if not sessions:
+        return {'current': None, 'last_completed': None}
+    latest = dict(sessions[0])
+    if latest['completed_at'] is not None:
+        return {'current': None, 'last_completed': latest}
+    return {'current': latest, 'last_completed': dict(sessions[1]) if len(sessions) > 1 else None}
+
+
+@router.get('/program')
+def get_program(member=Depends(require_member)):
+    with connection() as con:
+        return program_state(con, member['id'])
+
+
+@router.put('/program/sessions/{number}')
+def start_program_session(number: int, member=Depends(require_member)):
+    profile = json.loads(member['profile_json'] or '{}')
+    if not profile:
+        raise HTTPException(409, 'Finish setting up your fighter first.')
+    with connection() as con:
+        state = program_state(con, member['id'])
+        current = state['current']
+        prior = state['last_completed']
+        if current and current['number'] == number:
+            return state
+        if current or number != (prior['number'] + 1 if prior else 1):
+            raise HTTPException(409, 'Refresh your program and try again.')
+        track = prior['track'] if prior else ('conditioning' if 'weight' in profile['goals'] else profile['experience'])
+        adjustment = {'easy': 'challenge', 'hard': 'shorter', 'right': 'standard'}[prior['feedback']] if prior else 'standard'
+        lesson = prior['lesson'] + (adjustment != 'shorter') if prior else 1
+        con.execute('''INSERT INTO program_sessions (member_id,number,track,lesson,adjustment,started_at)
+            VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING''',
+                    (member['id'], number, track, lesson, adjustment, int(time.time())))
+        return program_state(con, member['id'])
+
+
+@router.put('/program/sessions/{number}/complete')
+def complete_program_session(number: int, body: ProgramFeedback, member=Depends(require_member)):
+    with connection() as con:
+        updated = con.execute('''UPDATE program_sessions SET completed_at=?,feedback=?
+            WHERE member_id=? AND number=? AND completed_at IS NULL''',
+                              (int(time.time()), body.difficulty, member['id'], number))
+        if not updated.rowcount:
+            finished = con.execute('SELECT feedback FROM program_sessions WHERE member_id=? AND number=?',
+                                   (member['id'], number)).fetchone()
+            if not finished or finished['feedback'] != body.difficulty:
+                raise HTTPException(409, 'Refresh your program and try again.')
+        return program_state(con, member['id'])
 
 
 def training_progress(con, member_id):

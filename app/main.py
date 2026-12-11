@@ -20,7 +20,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 from .db import connection, columns, UPLOAD_DIR, IS_POSTGRES
-from . import gym, member_auth, review_push
+from . import giveaways, gym, member_auth, review_push, store
+from .telemetry import configure_error_reporting, observe_request
 from .telemetry import SESSION_COUNTS, JOBS_CLAIMED, JOBS_SUCCEEDED, JOBS_RETRIED, JOBS_FAILED, PROCESSING_SECONDS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -30,12 +31,20 @@ STATION_ID = os.environ.get('TOPTIGER_STATION_ID', 'demo-station')
 PILOT_AUTH_KEY = os.environ.get('TOPTIGER_PILOT_AUTH_KEY', '')
 PILOT_COOKIE = 'toptiger_pilot'
 PILOT_COOKIE_SECONDS = 8 * 60 * 60
+PUBLIC_MVP = os.getenv('TOPTIGER_PUBLIC_MVP') == '1'
+PUBLIC_GYM = os.getenv('TOPTIGER_RELEASE_GYM') == '1'
 
-app = FastAPI(title='TopTigerAI', version='0.1.0')
+configure_error_reporting()
+app = FastAPI(title='TopTigerAI', version='0.1.0',
+              docs_url=None if PUBLIC_MVP else '/docs',
+              redoc_url=None if PUBLIC_MVP else '/redoc',
+              openapi_url=None if PUBLIC_MVP else '/openapi.json')
 app.mount('/static', StaticFiles(directory=str(ROOT / 'static')), name='static')
 app.include_router(member_auth.router)
 app.include_router(review_push.router)
 app.include_router(gym.router)
+app.include_router(store.router)
+app.include_router(giveaways.router)
 
 
 def utcnow():
@@ -51,6 +60,8 @@ def init_db():
             con.execute('BEGIN IMMEDIATE')
         member_auth.init_members(con)
         gym.init_gym(con)
+        store.init_store(con)
+        giveaways.init_giveaways(con)
         review_push.init_push(con)
         con.execute('''CREATE TABLE IF NOT EXISTS sessions (
             id TEXT PRIMARY KEY,
@@ -165,6 +176,14 @@ async def require_pilot_auth(request: Request, call_next):
     path = request.url.path
     is_auth = path == '/api/auth' or path.startswith('/api/auth/')
     is_session = path == '/api/sessions' or path.startswith('/api/sessions/')
+    if PUBLIC_MVP and is_session and request.method != 'DELETE':
+        return JSONResponse({'detail': 'Video analysis is unavailable in this release.'}, 404,
+                            headers={'Cache-Control': 'no-store'})
+    if PUBLIC_MVP and not PUBLIC_GYM and path.startswith('/api/auth/gym/'):
+        feature = path.removeprefix('/api/auth/gym/').split('/', 1)[0]
+        if feature not in {'progress', 'program'}:
+            return JSONResponse({'detail': 'Gym floor is unavailable in this release.'}, 404,
+                                headers={'Cache-Control': 'no-store'})
     if PILOT_AUTH_KEY and (is_auth or is_session):
         if request.headers.get('X-TopTiger-Pilot') != 'verified' and not valid_pilot_cookie(
                 request.cookies.get(PILOT_COOKIE, '')):
@@ -178,12 +197,16 @@ async def require_pilot_auth(request: Request, call_next):
             return JSONResponse({'detail': 'Request must come from the app.'}, 403)
     if is_auth and request.method in ('POST', 'PUT'):
         length = request.headers.get('Content-Length', '')
-        if length.isascii() and length.isdecimal() and (len(length) > 5 or int(length) > 16384):
+        limit = 192000 if path == '/api/auth/profile' and request.method == 'PUT' else 16384
+        if length.isascii() and length.isdecimal() and (len(length) > 6 or int(length) > limit):
             return JSONResponse({'detail': 'Account request is too large.'}, 413)
     response = await call_next(request)
     if is_auth or is_session:
         response.headers['Cache-Control'] = 'no-store'
     return response
+
+
+app.middleware('http')(observe_request)
 
 
 @app.exception_handler(RequestValidationError)
@@ -196,6 +219,19 @@ async def validation_error(request: Request, exc: RequestValidationError):
 @app.get('/health')
 def health():
     return {'status': 'ok'}
+
+
+@app.get('/health/ready')
+def readiness():
+    with connection() as con:
+        con.execute('SELECT 1').fetchone()
+    return {'status': 'ready'}
+
+
+@app.get('/api/auth/release')
+def release_features():
+    return {'analysis': not PUBLIC_MVP, 'gym': not PUBLIC_MVP or PUBLIC_GYM,
+            'account_email': member_auth.email_available()}
 
 
 @app.get('/push-worker.js', include_in_schema=False)
